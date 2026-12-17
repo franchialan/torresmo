@@ -137,6 +137,47 @@ section{padding:96px 0}
 .feature-card p{color:#8b949e;font-size:.875rem}
 
 /* ═══════════════════════════════════════════
+   Addons Catalog
+   ═══════════════════════════════════════════ */
+.addons-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.addon-card{padding:20px;text-align:center;position:relative}
+.addon-card .addon-icon{font-size:1.75rem;margin-bottom:10px;display:block}
+.addon-card h4{font-size:.875rem;font-weight:600;margin-bottom:4px}
+.addon-card .addon-desc{color:#8b949e;font-size:.75rem;margin-bottom:10px;line-height:1.4}
+.addon-card .addon-meta{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.addon-card .addon-port{
+  font-size:.6875rem;padding:2px 8px;border-radius:10px;
+  background:rgba(63,185,80,.1);color:#3fb950;
+  font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+.addon-card .addon-ver{
+  font-size:.6875rem;padding:2px 8px;border-radius:10px;
+  background:rgba(188,140,255,.1);color:#bc8cff;
+  font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+.addon-card .addon-category{
+  position:absolute;top:12px;right:12px;
+  font-size:.5625rem;padding:2px 6px;border-radius:6px;
+  text-transform:uppercase;letter-spacing:.04em;font-weight:600;
+}
+.cat-database{background:rgba(88,166,255,.1);color:#58a6ff}
+.cat-cache{background:rgba(210,153,34,.1);color:#d29922}
+.cat-monitoring{background:rgba(63,185,80,.1);color:#3fb950}
+.cat-messaging{background:rgba(188,140,255,.1);color:#bc8cff}
+.cat-cloud{background:rgba(255,123,114,.1);color:#ff7b72}
+.cat-secrets{background:rgba(210,153,34,.1);color:#d29922}
+.cat-mesh{background:rgba(139,148,158,.12);color:#8b949e}
+.addon-install{
+  display:block;margin-top:10px;font-size:.6875rem;
+  color:#8b949e;font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:4px 8px;
+  transition:border-color .2s,color .2s;
+}
+.addon-card:hover .addon-install{border-color:#58a6ff;color:#58a6ff}
+@media(max-width:960px){.addons-grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:640px){.addons-grid{grid-template-columns:repeat(2,1fr)}}
+
+/* ═══════════════════════════════════════════
    How It Works
    ═══════════════════════════════════════════ */
 .steps{display:flex;gap:0;align-items:flex-start;position:relative;justify-content:center;flex-wrap:wrap}
@@ -384,7 +425,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card feature-card">
       <span class="icon">📦</span>
-      <h3>12 Built-in Addons</h3>
+      <h3>13 Built-in Addons</h3>
       <p>Redis, Postgres, Kafka, MongoDB, Prometheus, Grafana, LocalStack, Vault, OpenBao, and more — pre-configured.</p>
     </div>
     <div class="card feature-card">
@@ -408,6 +449,162 @@ footer p{margin-top:8px}
       <p>TUI and web dashboard. Click any pod for live log streaming and an interactive terminal.</p>
     </div>
   </div>
+</div>
+</section>
+
+<!-- ═══════════ Addons Catalog ═══════════ -->
+<section class="fade-in">
+<div class="container">
+  <h2 class="section-title">Built-in Addons</h2>
+  <p class="section-subtitle">13 production-grade services, each installed with a single command. No Helm charts, no YAML, no guessing.</p>
+  <div class="addons-grid">
+    <div class="card addon-card">
+      <span class="addon-category cat-cache">Cache</span>
+      <span class="addon-icon">🔴</span>
+      <h4>Redis</h4>
+      <p class="addon-desc">In-memory data store for caching and messaging</p>
+      <div class="addon-meta">
+        <span class="addon-port">:6379</span>
+        <span class="addon-ver">7.2</span>
+      </div>
+      <span class="addon-install">addon install redis</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-database">Database</span>
+      <span class="addon-icon">🐘</span>
+      <h4>PostgreSQL</h4>
+      <p class="addon-desc">Relational database with full SQL support</p>
+      <div class="addon-meta">
+        <span class="addon-port">:5432</span>
+        <span class="addon-ver">16</span>
+      </div>
+      <span class="addon-install">addon install postgres</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-database">Database</span>
+      <span class="addon-icon">🍃</span>
+      <h4>MongoDB</h4>
+      <p class="addon-desc">NoSQL document database</p>
+      <div class="addon-meta">
+        <span class="addon-port">:27017</span>
+        <span class="addon-ver">7.0</span>
+      </div>
+      <span class="addon-install">addon install mongodb</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-monitoring">Monitoring</span>
+      <span class="addon-icon">🔥</span>
+      <h4>Prometheus</h4>
+      <p class="addon-desc">Monitoring and alerting toolkit</p>
+      <div class="addon-meta">
+        <span class="addon-port">:9090</span>
+        <span class="addon-ver">v2.51.0</span>
+      </div>
+      <span class="addon-install">addon install prometheus</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-monitoring">Monitoring</span>
+      <span class="addon-icon">📊</span>
+      <h4>Grafana</h4>
+      <p class="addon-desc">Observability dashboards and visualization</p>
+      <div class="addon-meta">
+        <span class="addon-port">:3000</span>
+        <span class="addon-ver">10.4.0</span>
+      </div>
+      <span class="addon-install">addon install grafana</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-mesh">Mesh</span>
+      <span class="addon-icon">🕸️</span>
+      <h4>Istio</h4>
+      <p class="addon-desc">Service mesh for traffic management and security</p>
+      <div class="addon-meta">
+        <span class="addon-port">:15010</span>
+        <span class="addon-ver">1.21.0</span>
+      </div>
+      <span class="addon-install">addon install istio</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-monitoring">Tracing</span>
+      <span class="addon-icon">🔍</span>
+      <h4>Jaeger</h4>
+      <p class="addon-desc">Distributed tracing system with OTLP support</p>
+      <div class="addon-meta">
+        <span class="addon-port">:16686</span>
+        <span class="addon-ver">1.57</span>
+      </div>
+      <span class="addon-install">addon install jaeger</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-messaging">Messaging</span>
+      <span class="addon-icon">📨</span>
+      <h4>Kafka</h4>
+      <p class="addon-desc">Distributed event streaming platform (KRaft)</p>
+      <div class="addon-meta">
+        <span class="addon-port">:9092</span>
+        <span class="addon-ver">3.7</span>
+      </div>
+      <span class="addon-install">addon install kafka</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-messaging">Messaging</span>
+      <span class="addon-icon">⚡</span>
+      <h4>NATS</h4>
+      <p class="addon-desc">Cloud-native messaging with JetStream</p>
+      <div class="addon-meta">
+        <span class="addon-port">:4222</span>
+        <span class="addon-ver">2.10</span>
+      </div>
+      <span class="addon-install">addon install nats</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-cloud">Storage</span>
+      <span class="addon-icon">🪣</span>
+      <h4>MinIO</h4>
+      <p class="addon-desc">S3-compatible object storage</p>
+      <div class="addon-meta">
+        <span class="addon-port">:9000</span>
+        <span class="addon-ver">latest</span>
+      </div>
+      <span class="addon-install">addon install minio</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-cloud">Cloud</span>
+      <span class="addon-icon">☁️</span>
+      <h4>LocalStack</h4>
+      <p class="addon-desc">AWS cloud service emulator (S3, SQS, Lambda, etc.)</p>
+      <div class="addon-meta">
+        <span class="addon-port">:4566</span>
+        <span class="addon-ver">4</span>
+      </div>
+      <span class="addon-install">addon install localstack</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-secrets">Secrets</span>
+      <span class="addon-icon">🔐</span>
+      <h4>Vault</h4>
+      <p class="addon-desc">Secrets management, encryption, and identity-based access</p>
+      <div class="addon-meta">
+        <span class="addon-port">:8200</span>
+        <span class="addon-ver">1.19.0</span>
+      </div>
+      <span class="addon-install">addon install vault</span>
+    </div>
+    <div class="card addon-card">
+      <span class="addon-category cat-secrets">Secrets</span>
+      <span class="addon-icon">🛡️</span>
+      <h4>OpenBao</h4>
+      <p class="addon-desc">Open-source secrets management (Vault alternative, MPL 2.0)</p>
+      <div class="addon-meta">
+        <span class="addon-port">:8200</span>
+        <span class="addon-ver">2.7.3</span>
+      </div>
+      <span class="addon-install">addon install openbao</span>
+    </div>
+  </div>
+  <p style="text-align:center;margin-top:24px">
+    <a href="https://github.com/franchialan/torresmo/blob/main/docs/addons.md" class="btn btn-secondary" style="font-size:.8125rem;padding:8px 20px">View full addon docs →</a>
+  </p>
 </div>
 </section>
 
@@ -517,7 +714,7 @@ footer p{margin-top:8px}
         <tr><td>AI-powered CLI</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ Natural language</td></tr>
         <tr><td>Dashboard</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ TUI &amp; Web</td></tr>
         <tr><td>Snapshots</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>snapshot create</code></td></tr>
-        <tr><td>Pre-built templates</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ 9 templates</td></tr>
+        <tr><td>Pre-built templates</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ 10 templates</td></tr>
         <tr><td>Hot-reload dev mode</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>dev start</code></td></tr>
         <tr><td>Compose migration</td><td>N/A</td><td class="cross">✗</td><td class="check">✓ <code>compose import</code></td></tr>
         <tr><td>K8s YAML compatibility</td><td class="cross">✗</td><td class="check">✓ Native</td><td class="check">✓ <code>torresmo apply -f</code></td></tr>
