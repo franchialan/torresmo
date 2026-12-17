@@ -141,7 +141,8 @@ section{padding:96px 0}
    ═══════════════════════════════════════════ */
 .addons-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
 .addon-card{padding:20px;text-align:center;position:relative}
-.addon-card .addon-icon{font-size:1.75rem;margin-bottom:10px;display:block}
+.addon-card .addon-icon{margin-bottom:10px;display:flex;justify-content:center;align-items:center;height:40px}
+.addon-card .addon-icon img{width:40px;height:40px;object-fit:contain}
 .addon-card h4{font-size:.875rem;font-weight:600;margin-bottom:4px}
 .addon-card .addon-desc{color:#8b949e;font-size:.75rem;margin-bottom:10px;line-height:1.4}
 .addon-card .addon-meta{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
@@ -460,7 +461,7 @@ footer p{margin-top:8px}
   <div class="addons-grid">
     <div class="card addon-card">
       <span class="addon-category cat-cache">Cache</span>
-      <span class="addon-icon">🔴</span>
+      <span class="addon-icon"><img src="assets/addons/redis.svg" width="40" height="40" alt="Redis logo" loading="lazy"></span>
       <h4>Redis</h4>
       <p class="addon-desc">In-memory data store for caching and messaging</p>
       <div class="addon-meta">
@@ -471,7 +472,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-database">Database</span>
-      <span class="addon-icon">🐘</span>
+      <span class="addon-icon"><img src="assets/addons/postgres.svg" width="40" height="40" alt="PostgreSQL logo" loading="lazy"></span>
       <h4>PostgreSQL</h4>
       <p class="addon-desc">Relational database with full SQL support</p>
       <div class="addon-meta">
@@ -482,7 +483,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-database">Database</span>
-      <span class="addon-icon">🍃</span>
+      <span class="addon-icon"><img src="assets/addons/mongodb.svg" width="40" height="40" alt="MongoDB logo" loading="lazy"></span>
       <h4>MongoDB</h4>
       <p class="addon-desc">NoSQL document database</p>
       <div class="addon-meta">
@@ -493,7 +494,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-monitoring">Monitoring</span>
-      <span class="addon-icon">🔥</span>
+      <span class="addon-icon"><img src="assets/addons/prometheus.svg" width="40" height="40" alt="Prometheus logo" loading="lazy"></span>
       <h4>Prometheus</h4>
       <p class="addon-desc">Monitoring and alerting toolkit</p>
       <div class="addon-meta">
@@ -504,7 +505,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-monitoring">Monitoring</span>
-      <span class="addon-icon">📊</span>
+      <span class="addon-icon"><img src="assets/addons/grafana.svg" width="40" height="40" alt="Grafana logo" loading="lazy"></span>
       <h4>Grafana</h4>
       <p class="addon-desc">Observability dashboards and visualization</p>
       <div class="addon-meta">
@@ -515,7 +516,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-mesh">Mesh</span>
-      <span class="addon-icon">🕸️</span>
+      <span class="addon-icon"><img src="assets/addons/istio.svg" width="40" height="40" alt="Istio logo" loading="lazy"></span>
       <h4>Istio</h4>
       <p class="addon-desc">Service mesh for traffic management and security</p>
       <div class="addon-meta">
@@ -526,7 +527,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-monitoring">Tracing</span>
-      <span class="addon-icon">🔍</span>
+      <span class="addon-icon"><img src="assets/addons/jaeger.svg" width="40" height="40" alt="Jaeger logo" loading="lazy"></span>
       <h4>Jaeger</h4>
       <p class="addon-desc">Distributed tracing system with OTLP support</p>
       <div class="addon-meta">
@@ -537,7 +538,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-messaging">Messaging</span>
-      <span class="addon-icon">📨</span>
+      <span class="addon-icon"><img src="assets/addons/kafka.svg" width="40" height="40" alt="Kafka logo" loading="lazy"></span>
       <h4>Kafka</h4>
       <p class="addon-desc">Distributed event streaming platform (KRaft)</p>
       <div class="addon-meta">
@@ -548,7 +549,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-messaging">Messaging</span>
-      <span class="addon-icon">⚡</span>
+      <span class="addon-icon"><img src="assets/addons/nats.svg" width="40" height="40" alt="NATS logo" loading="lazy"></span>
       <h4>NATS</h4>
       <p class="addon-desc">Cloud-native messaging with JetStream</p>
       <div class="addon-meta">
@@ -559,7 +560,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-cloud">Storage</span>
-      <span class="addon-icon">🪣</span>
+      <span class="addon-icon"><img src="assets/addons/minio.svg" width="40" height="40" alt="MinIO logo" loading="lazy"></span>
       <h4>MinIO</h4>
       <p class="addon-desc">S3-compatible object storage</p>
       <div class="addon-meta">
@@ -570,7 +571,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-cloud">Cloud</span>
-      <span class="addon-icon">☁️</span>
+      <span class="addon-icon"><img src="assets/addons/localstack.svg" width="40" height="40" alt="LocalStack logo" loading="lazy"></span>
       <h4>LocalStack</h4>
       <p class="addon-desc">AWS cloud service emulator (S3, SQS, Lambda, etc.)</p>
       <div class="addon-meta">
@@ -581,7 +582,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-secrets">Secrets</span>
-      <span class="addon-icon">🔐</span>
+      <span class="addon-icon"><img src="assets/addons/vault.svg" width="40" height="40" alt="Vault logo" loading="lazy"></span>
       <h4>Vault</h4>
       <p class="addon-desc">Secrets management, encryption, and identity-based access</p>
       <div class="addon-meta">
@@ -592,7 +593,7 @@ footer p{margin-top:8px}
     </div>
     <div class="card addon-card">
       <span class="addon-category cat-secrets">Secrets</span>
-      <span class="addon-icon">🛡️</span>
+      <span class="addon-icon"><img src="assets/addons/openbao.svg" width="40" height="40" alt="OpenBao logo" loading="lazy"></span>
       <h4>OpenBao</h4>
       <p class="addon-desc">Open-source secrets management (Vault alternative, MPL 2.0)</p>
       <div class="addon-meta">
