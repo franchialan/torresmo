@@ -4,7 +4,7 @@ Addons are pre-configured, production-grade services that you can install into a
 
 Each addon creates a **Pod** and a **ClusterIP Service** inside your cluster. The service provides a stable DNS name (`<addon>.<namespace>`) that your applications use to connect, regardless of pod restarts or rescheduling.
 
-Torresmo ships with **12 built-in addons** covering databases, caching, messaging, monitoring, tracing, cloud emulation, secrets management, and infrastructure. You can also create and install **community addons** using a simple YAML manifest format.
+Torresmo ships with **13 built-in addons** covering databases, caching, messaging, monitoring, tracing, cloud emulation, secrets management, and infrastructure. You can also create and install **community addons** using a simple YAML manifest format.
 
 ---
 
@@ -659,6 +659,67 @@ torresmo proxy vault-0 8200:8200
 
 ---
 
+### OpenBao
+
+Open-source secrets management, encryption, and identity-based access. OpenBao is a community-driven fork of Vault, governed as part of the Linux Foundation, with fully open-source licensing (MPL 2.0).
+
+| Property | Value |
+|---|---|
+| Image | `openbao/openbao:{version}` |
+| Default version | `2.7.3` |
+| Available versions | `2.7.3`, `2.6.6`, `2.5.5` |
+| Port | 8200 |
+
+OpenBao runs in **dev mode** with an in-memory backend. This is ideal for local development — secrets are not persisted across restarts. The dev root token is used for authentication. The OpenBao CLI uses the `bao` command instead of `vault`.
+
+**Configuration:**
+
+| Key | Default | Description |
+|---|---|---|
+| `root_token` | `root` | Development root token (sets `BAO_DEV_ROOT_TOKEN_ID` and `BAO_TOKEN`) |
+
+**Install with defaults:**
+
+```bash
+torresmo addon install openbao
+```
+
+**Install with config overrides:**
+
+```bash
+torresmo addon install openbao --version 2.6.6 --config root_token=mytoken
+```
+
+**Verify it's working:**
+
+```bash
+torresmo exec openbao-0 -- bao status
+```
+
+**Endpoint for your app:**
+
+```
+http://openbao.<namespace>:8200
+```
+
+Configure your OpenBao client with:
+
+```
+BAO_ADDR=http://openbao.default:8200
+BAO_TOKEN=root
+```
+
+Use port forwarding to access the OpenBao UI from your host:
+
+```bash
+torresmo proxy openbao-0 8200:8200
+# → Open http://localhost:8200
+```
+
+**Tip:** OpenBao is API-compatible with Vault. Most Vault client libraries and SDKs work with OpenBao by simply pointing to the OpenBao endpoint. If you're migrating from HashiCorp Vault, OpenBao provides a drop-in replacement with an open-source license.
+
+---
+
 ## Managing Addons
 
 ### Install an addon
@@ -718,6 +779,7 @@ torresmo addon search
 # minio        S3-compatible object storage
 # mongodb      NoSQL document database
 # nats         Cloud-native messaging system
+# openbao      Open-source secrets management, encryption, and identity-based access
 # postgres     PostgreSQL relational database
 # prometheus   Monitoring and alerting toolkit
 # redis        In-memory data store for caching and messaging
@@ -1001,6 +1063,7 @@ Each addon maps config keys to container environment variables internally:
 | localstack | `services` | `SERVICES` |
 | localstack | `debug` | `DEBUG` |
 | vault | `root_token` | `VAULT_DEV_ROOT_TOKEN_ID`, `VAULT_TOKEN` |
+| openbao | `root_token` | `BAO_DEV_ROOT_TOKEN_ID`, `BAO_TOKEN` |
 | redis | `maxmemory` | Passed as `--maxmemory` command-line arg |
 
 For community addons, the config-to-env mapping is defined in the manifest's `env[].fromConfig` field.
@@ -1020,6 +1083,7 @@ Addon configuration is stored in the torresmo database. When you run `torresmo a
 | minio | `root_user`, `root_password` |
 | localstack | `services`, `debug` |
 | vault | `root_token` |
+| openbao | `root_token` |
 | prometheus | — (none) |
 | istio | — (none) |
 | jaeger | — (none) |

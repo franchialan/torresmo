@@ -1,0 +1,33 @@
+apiVersion: torresmo.io/v1
+kind: Addon
+metadata:
+  name: openbao
+  description: Open-source secrets management, encryption, and identity-based access
+  author: torresmo-dev
+  version: "1.0.0"
+spec:
+  versions: ["2.7.3", "2.6.6", "2.5.5"]
+  default: "2.7.3"
+  containers:
+    - name: openbao
+      image: "openbao/openbao:{version}"
+      command: ["server", "-dev"]
+  ports:
+    - name: http
+      containerPort: 8200
+      protocol: tcp
+  env:
+    - name: BAO_DEV_ROOT_TOKEN_ID
+      value: "root"
+      fromConfig: "root_token"
+    - name: BAO_DEV_LISTEN_ADDRESS
+      value: "0.0.0.0:8200"
+    - name: BAO_ADDR
+      value: "http://0.0.0.0:8200"
+    - name: SKIP_SETCAP
+      value: "true"
+  config:
+    - name: root_token
+      type: string
+      default: "root"
+      description: "Development root token"

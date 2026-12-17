@@ -83,6 +83,13 @@ var builtinTemplates = map[string]Template{
 		Profile:     "standard",
 		Addons:      []string{"localstack", "vault", "postgres", "redis"},
 	},
+	"oss-secrets": {
+		Name:        "oss-secrets",
+		Description: "Open-source secrets management with OpenBao and Postgres",
+		Nodes:       2,
+		Profile:     "standard",
+		Addons:      []string{"openbao", "postgres", "redis"},
+	},
 }
 
 // List returns all available templates (builtin + custom).

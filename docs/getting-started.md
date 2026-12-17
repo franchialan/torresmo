@@ -74,6 +74,9 @@ torresmo addon install localstack
 # Install Vault
 torresmo addon install vault
 
+# Install OpenBao (open-source Vault alternative)
+torresmo addon install openbao
+
 # List installed addons
 torresmo addon list
 ```

@@ -20,4 +20,5 @@ func RegisterAll(registry *addon.Registry, orch *orchestrator.Orchestrator, stor
 	registry.Register(NewKafka(orch, store))
 	registry.Register(NewLocalStack(orch, store))
 	registry.Register(NewVault(orch, store))
+	registry.Register(NewOpenBao(orch, store))
 }

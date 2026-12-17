@@ -127,7 +127,7 @@ torresmo chat
 
 No other container orchestrator offers natural language CLI interaction.
 
-### 📦 12 Built-in Addons
+### 📦 13 Built-in Addons
 
 Install production-grade services with a single command:
 
@@ -144,6 +144,7 @@ torresmo addon install nats           # Messaging (port 4222)
 torresmo addon install minio          # S3 storage (port 9000)
 torresmo addon install localstack     # AWS emulator (port 4566)
 torresmo addon install vault          # Secrets management (port 8200)
+torresmo addon install openbao        # Open-source secrets management (port 8200)
 ```
 
 Each addon is fully configured and ready to use — no Helm charts, no values files, no guessing.
@@ -359,6 +360,7 @@ torresmo delete cluster dev
 | `data-pipeline` | Streaming + storage | Kafka, Postgres, Redis, MinIO |
 | `fullstack` | Full monitoring stack | Redis, Postgres, Prometheus, Grafana |
 | `aws-dev` | AWS development stack | LocalStack, Vault, Postgres, Redis |
+| `oss-secrets` | Open-source secrets management | OpenBao, Postgres, Redis |
 
 ## Documentation
 
