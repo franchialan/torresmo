@@ -164,7 +164,7 @@ var pipelineCacheCmd = &cobra.Command{
 
 var pipelineCacheClearCmd = &cobra.Command{
 	Use:   "clear",
-	Short: "Clear the pipeline cache",
+	Short: "Clear the pipeline cache (experimental: runs do not use a cache yet)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cache, err := pipeline.NewCache()
 		if err != nil {

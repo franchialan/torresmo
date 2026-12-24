@@ -893,7 +893,7 @@ torresmo pipeline targets
 torresmo pipeline cache clear
 ```
 
-Removes cached build layers and artifacts. Useful when you want to force a clean rebuild.
+> **Experimental:** pipeline runs do not use a cache yet; every target runs from scratch. This command only empties `~/.torresmo/cache`.
 
 ### Run tests
 
@@ -921,7 +921,7 @@ base "golang" {
 
 ### 2. Copy dependency files first
 
-Copy `go.mod`/`go.sum` (or `package.json`/`package-lock.json`) before the full source tree. This lets the container layer cache survive source code changes:
+Copy `go.mod`/`go.sum` (or `package.json`/`package-lock.json`) before the full source tree. Torresmo does not cache steps yet, so this does not speed up runs today, but it keeps dependency resolution separate from your source changes:
 
 ```hcl
 target "build" {

@@ -483,7 +483,7 @@ See [Dashboard documentation](dashboard.md) for details on the web dashboard fea
 
 ### `torresmo up`
 
-Set up a complete development environment from a `torresmo-env.yaml` file.
+Set up a complete development environment from a `torresmo-env.yaml` file: create the cluster, install the addons (with their version and config) and apply the files and directories listed in `manifests` (paths are relative to the environment file). The command fails if any addon or manifest fails.
 
 ```bash
 torresmo up [-f <file>]
@@ -540,7 +540,7 @@ torresmo tunnel --auto [--cluster <name>]
 |------|-------------|
 | `--port <port>` | Remote port to expose |
 | `--local-port <port>` | Local port to bind |
-| `--provider <name>` | Tunnel provider (e.g. `cloudflared`) |
+| `--provider <name>` | Tunnel provider: `local` (default) or `cloudflared` (**experimental**: the public URL is not displayed yet) |
 | `-n <namespace>` | Target namespace |
 | `--cluster <name>` | Target cluster |
 | `--auto` | Auto-discover and tunnel all services |
@@ -575,11 +575,17 @@ torresmo snapshot list
 
 ### `torresmo snapshot restore`
 
-Restore a cluster from a snapshot.
+Recreate the resources recorded in a snapshot: namespaces, addons (with their version and config), services, deployments (scaled back to their replica count) and standalone pods.
 
 ```bash
-torresmo snapshot restore <name>
+torresmo snapshot restore <name> [--cluster <name>]
 ```
+
+| Flag | Description |
+|------|-------------|
+| `--cluster <name>` | Restore into this cluster instead of the snapshot's; it is created (same node count and profile) if it does not exist |
+
+Restoring is additive and can be repeated: missing resources are created, existing ones are left as is, and resources created after the snapshot are kept. **Snapshots hold configuration, not the data inside containers**: a restored database starts empty.
 
 ### `torresmo snapshot delete`
 
@@ -655,7 +661,7 @@ torresmo share export [--cluster <name>] -o <file>
 
 ### `torresmo share import`
 
-Import a cluster state from a bundle.
+Create the environment described by a bundle written by `share export` (cluster, addons with their config). It is the same as `torresmo up -f <file>`.
 
 ```bash
 torresmo share import <file>
@@ -822,9 +828,9 @@ torresmo cleanup [flags]
 
 | Flag | Description |
 |------|-------------|
-| `--all` | Remove everything (clusters, images, cache) |
+| `--all` | Remove all clusters |
 | `--clusters` | Remove all clusters |
-| `--images` | Remove cached images |
+| `--images` | List the images Torresmo pulled (**experimental**: they are not removed yet) |
 | `--dry-run` | Show what would be removed without doing it |
 
 ```bash

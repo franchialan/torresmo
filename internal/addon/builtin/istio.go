@@ -22,7 +22,7 @@ func NewIstio(orch *orchestrator.Orchestrator, store storage.Store) *Istio {
 
 func (i *Istio) Name() string            { return "istio" }
 func (i *Istio) DisplayName() string      { return "Istio" }
-func (i *Istio) Description() string      { return "Service mesh for traffic management, security, and observability" }
+func (i *Istio) Description() string      { return "Istio control plane, istiod (experimental: no sidecar injection or traffic management)" }
 func (i *Istio) DefaultVersion() string   { return "1.21.0" }
 func (i *Istio) AvailableVersions() []string { return []string{"1.21.0", "1.20.0", "1.19.0"} }
 
