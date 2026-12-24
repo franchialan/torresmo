@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	goruntime "runtime"
+	"strconv"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -46,7 +48,11 @@ var dashboardCmd = &cobra.Command{
 		defer cancel()
 
 		if webMode {
-			addr := fmt.Sprintf(":%d", port)
+			host, _ := cmd.Flags().GetString("host")
+			addr := net.JoinHostPort(host, strconv.Itoa(port))
+			if !dashboard.IsLoopbackHost(host) {
+				fmt.Fprintf(os.Stderr, "⚠  Listening on %s: anyone who can reach this address can run commands in your pods.\n", addr)
+			}
 			rt, err := getRuntime()
 			if err != nil {
 				return fmt.Errorf("initializing runtime: %w", err)
@@ -189,5 +195,6 @@ func init() {
 	dashboardCmd.Flags().Int("refresh", 2, "Refresh interval in seconds")
 	dashboardCmd.Flags().Bool("web", false, "Open web dashboard in browser")
 	dashboardCmd.Flags().Int("port", 9876, "Web dashboard port")
+	dashboardCmd.Flags().String("host", "127.0.0.1", "Web dashboard listen address (non-loopback exposes pod exec to the network)")
 	addCommand(dashboardCmd)
 }

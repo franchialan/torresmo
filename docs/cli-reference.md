@@ -468,6 +468,7 @@ torresmo dashboard [flags]
 | `--refresh <seconds>` | Auto-refresh interval (TUI mode) |
 | `--web` | Open the web-based dashboard in a browser |
 | `--port <port>` | Port for the web dashboard (default: `9876`) |
+| `--host <address>` | Listen address for the web dashboard (default: `127.0.0.1`). Non-loopback addresses expose pod `exec` to the network; see [Dashboard security](dashboard.md#security) |
 
 ```bash
 # Terminal (TUI) dashboard
