@@ -108,7 +108,7 @@ func (s *Session) Start(ctx context.Context) error {
 
 	ticker := time.NewTicker(s.poll)
 	defer ticker.Stop()
-	lastSync := time.Now()
+	last := s.snapshot()
 
 	for {
 		select {
@@ -116,11 +116,11 @@ func (s *Session) Start(ctx context.Context) error {
 			_, _ = fmt.Fprintln(s.out, "\n🛑 Dev session stopped")
 			return nil
 		case <-ticker.C:
-			changed, err := s.detectChanges(lastSync)
-			if err != nil || !changed {
+			current := s.snapshot()
+			if current.equal(last) {
 				continue
 			}
-			lastSync = time.Now()
+			last = current
 			_, _ = fmt.Fprintf(s.out, "  📁 Changes detected, syncing...\n")
 			if err := s.syncAll(ctx); err != nil {
 				_, _ = fmt.Fprintf(s.out, "  ⚠ Sync failed: %v\n", err)
@@ -241,31 +241,51 @@ func (s *Session) syncDir(ctx context.Context, local, remote string) error {
 	})
 }
 
-// detectChanges checks if any watched files have been modified since lastSync.
-func (s *Session) detectChanges(since time.Time) (bool, error) {
+type fileStamp struct {
+	modTime time.Time
+	size    int64
+}
+
+// tree is the state of the watched files, used to detect changes.
+type tree map[string]fileStamp
+
+func (t tree) equal(o tree) bool {
+	if len(t) != len(o) {
+		return false
+	}
+	for p, st := range t {
+		if ost, ok := o[p]; !ok || !ost.modTime.Equal(st.modTime) || ost.size != st.size {
+			return false
+		}
+	}
+	return true
+}
+
+// snapshot records the modification time and size of every watched file.
+// Comparing snapshots (rather than modification times with the clock) also
+// catches deleted files and is not fooled by timestamps in the future.
+func (s *Session) snapshot() tree {
+	t := tree{}
 	for _, rule := range s.config.Syncs {
 		absLocal, _ := filepath.Abs(rule.Local)
-		changed := false
 		_ = filepath.WalkDir(absLocal, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if strings.HasPrefix(d.Name(), ".") {
-				return nil
-			}
-			info, err := d.Info()
 			if err != nil {
 				return nil
 			}
-			if info.ModTime().After(since) {
-				changed = true
-				return filepath.SkipAll
+			if strings.HasPrefix(d.Name(), ".") && path != absLocal {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if info, err := d.Info(); err == nil {
+				t[path] = fileStamp{modTime: info.ModTime(), size: info.Size()}
 			}
 			return nil
 		})
-		if changed {
-			return true, nil
-		}
 	}
-	return false, nil
+	return t
 }

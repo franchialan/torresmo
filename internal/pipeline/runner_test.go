@@ -149,9 +149,8 @@ target "t" {
 }
 
 type fakeCluster struct {
-	calls  [][]string
-	err    error
-	called chan struct{}
+	calls [][]string
+	err   error
 }
 
 func (f *fakeCluster) Prepare(_ context.Context, addons []string) (*ClusterEnv, error) {
