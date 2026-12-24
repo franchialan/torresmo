@@ -3,10 +3,12 @@ package devsession
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/torresmo-dev/torresmo/internal/runtime"
@@ -23,100 +25,157 @@ type SessionConfig struct {
 	ClusterName string
 	Namespace   string
 	PodName     string
-	ContainerID string
 	Syncs       []SyncRule
-	Command     string   // command to run/restart on changes
-	Ports       []string // port forwards "local:remote"
-	Env         map[string]string
+	Command     string // command to run, restarted on every change
 }
+
+// Executor runs a command in the session's pod. It must route through the
+// pod's node when needed (see orchestrator.ExecInPod).
+type Executor func(ctx context.Context, cmd []string, opts runtime.ExecOptions) (*runtime.ExecResult, error)
+
+// pidFile holds the PID of the dev command inside the container. Its name is
+// fixed so a command left running by an interrupted session is stopped by
+// the next one.
+const pidFile = "/tmp/.torresmo-dev.pid"
+
+// launchScript records its own PID, then becomes the user command (same PID).
+const launchScript = `echo $$ > "$1"; exec sh -c "$2"`
+
+// stopScript terminates the recorded process and all its descendants (e.g.
+// the binary started by "go run"), found through /proc, which every Linux
+// container has. Survivors are killed after a grace period.
+const stopScript = `pf="$1"
+[ -f "$pf" ] || exit 0
+pid=$(cat "$pf"); rm -f "$pf"
+[ -n "$pid" ] || exit 0
+tree() {
+  for c in $(grep -l "^PPid:[[:space:]]*$1\$" /proc/[0-9]*/status 2>/dev/null | cut -d/ -f3); do tree "$c"; done
+  echo "$1"
+}
+pids=$(tree "$pid")
+kill -TERM $pids 2>/dev/null
+i=0
+while [ $i -lt 20 ]; do
+  alive=""
+  for p in $pids; do [ -d "/proc/$p" ] && alive="$alive $p"; done
+  [ -z "$alive" ] && exit 0
+  sleep 0.1; i=$((i+1))
+done
+kill -KILL $alive 2>/dev/null
+exit 0`
 
 // Session manages a hot-reload development session.
 type Session struct {
-	config  SessionConfig
-	runtime runtime.ContainerRuntime
-	done    chan struct{}
-	mu      sync.Mutex
-	running bool
+	config SessionConfig
+	exec   Executor
+	out    io.Writer
+	poll   time.Duration
+
+	mu  sync.Mutex
+	cmd *commandRun // the running command; nil when none
 }
 
-func NewSession(rt runtime.ContainerRuntime, cfg SessionConfig) *Session {
-	return &Session{
-		config:  cfg,
-		runtime: rt,
-		done:    make(chan struct{}),
-	}
+type commandRun struct {
+	done    chan struct{} // closed when the command exits
+	stopped atomic.Bool   // set when the session stops it on purpose
 }
 
-// Start begins the dev session: watches for file changes and restarts on change.
+func NewSession(exec Executor, cfg SessionConfig) *Session {
+	return &Session{config: cfg, exec: exec, out: os.Stdout, poll: 2 * time.Second}
+}
+
+// Start syncs the files, starts the command and then, until ctx is cancelled,
+// re-syncs and restarts the command whenever a watched file changes.
 func (s *Session) Start(ctx context.Context) error {
-	s.mu.Lock()
-	s.running = true
-	s.mu.Unlock()
-
-	fmt.Printf("🔥 Dev session started for pod %q\n", s.config.PodName)
-	fmt.Printf("  Watching for changes...\n")
+	_, _ = fmt.Fprintf(s.out, "🔥 Dev session started for pod %q\n", s.config.PodName)
+	_, _ = fmt.Fprintf(s.out, "  Watching for changes...\n")
 	if s.config.Command != "" {
-		fmt.Printf("  Command: %s\n", s.config.Command)
+		_, _ = fmt.Fprintf(s.out, "  Command: %s\n", s.config.Command)
 	}
-	for _, sync := range s.config.Syncs {
-		fmt.Printf("  Sync: %s → %s\n", sync.Local, sync.Remote)
+	for _, rule := range s.config.Syncs {
+		_, _ = fmt.Fprintf(s.out, "  Sync: %s → %s\n", rule.Local, rule.Remote)
 	}
-	fmt.Println()
+	_, _ = fmt.Fprintln(s.out)
 
 	if err := s.syncAll(ctx); err != nil {
 		return fmt.Errorf("initial sync failed: %w", err)
 	}
-
 	if s.config.Command != "" {
-		if err := s.runCommand(ctx); err != nil {
-			fmt.Printf("  ⚠ Command failed: %v\n", err)
-		}
+		s.stopCommand() // a previous, interrupted session may have left it running
+		s.startCommand(ctx)
 	}
+	defer s.stopCommand()
 
-	// Simple polling-based file watcher (every 2 seconds).
-	// A production version would use fsnotify.
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(s.poll)
 	defer ticker.Stop()
-
 	lastSync := time.Now()
 
 	for {
 		select {
 		case <-ctx.Done():
-			fmt.Println("\n🛑 Dev session stopped")
-			return nil
-		case <-s.done:
+			_, _ = fmt.Fprintln(s.out, "\n🛑 Dev session stopped")
 			return nil
 		case <-ticker.C:
 			changed, err := s.detectChanges(lastSync)
-			if err != nil {
+			if err != nil || !changed {
 				continue
 			}
-			if changed {
-				lastSync = time.Now()
-				fmt.Printf("  📁 Changes detected, syncing...\n")
-				if err := s.syncAll(ctx); err != nil {
-					fmt.Printf("  ⚠ Sync failed: %v\n", err)
-					continue
-				}
-				if s.config.Command != "" {
-					fmt.Printf("  🔄 Restarting: %s\n", s.config.Command)
-					if err := s.runCommand(ctx); err != nil {
-						fmt.Printf("  ⚠ Command failed: %v\n", err)
-					}
-				}
+			lastSync = time.Now()
+			_, _ = fmt.Fprintf(s.out, "  📁 Changes detected, syncing...\n")
+			if err := s.syncAll(ctx); err != nil {
+				_, _ = fmt.Fprintf(s.out, "  ⚠ Sync failed: %v\n", err)
+				continue
+			}
+			if s.config.Command != "" {
+				_, _ = fmt.Fprintf(s.out, "  🔄 Restarting: %s\n", s.config.Command)
+				s.stopCommand()
+				s.startCommand(ctx)
 			}
 		}
 	}
 }
 
-// Stop stops the dev session.
-func (s *Session) Stop() {
+// startCommand runs the command in the background, streaming its output.
+func (s *Session) startCommand(ctx context.Context) {
+	run := &commandRun{done: make(chan struct{})}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.running {
-		s.running = false
-		close(s.done)
+	s.cmd = run
+	s.mu.Unlock()
+
+	go func() {
+		defer close(run.done)
+		res, err := s.exec(ctx, []string{"sh", "-c", launchScript, "sh", pidFile, s.config.Command},
+			runtime.ExecOptions{Stdout: s.out, Stderr: s.out})
+		switch {
+		case run.stopped.Load() || ctx.Err() != nil:
+			// Stopped by the session for a restart or on exit: not a failure.
+		case err != nil:
+			_, _ = fmt.Fprintf(s.out, "  ⚠ Command failed: %v\n", err)
+		case err == nil && res != nil && res.ExitCode != 0:
+			_, _ = fmt.Fprintf(s.out, "  ⚠ Command exited with code %d\n", res.ExitCode)
+		}
+	}()
+}
+
+// stopCommand terminates the running command, if any, and waits for it to end.
+func (s *Session) stopCommand() {
+	s.mu.Lock()
+	run := s.cmd
+	s.cmd = nil
+	s.mu.Unlock()
+	if run != nil {
+		run.stopped.Store(true)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = s.exec(ctx, []string{"sh", "-c", stopScript, "sh", pidFile}, runtime.ExecOptions{})
+
+	if run != nil {
+		select {
+		case <-run.done:
+		case <-ctx.Done():
+		}
 	}
 }
 
@@ -130,60 +189,56 @@ func (s *Session) syncAll(ctx context.Context) error {
 	return nil
 }
 
-// syncDir copies a local directory into the container.
-func (s *Session) syncDir(ctx context.Context, local, remote string) error {
-	mkdirCmd := []string{"sh", "-c", fmt.Sprintf("mkdir -p %s", remote)}
-	if _, err := s.runtime.ExecInContainer(ctx, s.config.ContainerID, mkdirCmd, runtime.ExecOptions{}); err != nil {
+// run executes a command in the pod and fails on a non-zero exit code.
+func (s *Session) run(ctx context.Context, cmd []string, opts runtime.ExecOptions) error {
+	res, err := s.exec(ctx, cmd, opts)
+	if err != nil {
 		return err
 	}
+	if res != nil && res.ExitCode != 0 {
+		return fmt.Errorf("%s exited with code %d: %s", cmd[len(cmd)-1], res.ExitCode, strings.TrimSpace(res.Output))
+	}
+	return nil
+}
 
-	absLocal, _ := filepath.Abs(local)
+// syncDir copies a local directory into the container.
+func (s *Session) syncDir(ctx context.Context, local, remote string) error {
+	absLocal, err := filepath.Abs(local)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(absLocal); err != nil {
+		return err
+	}
+	if err := s.run(ctx, []string{"mkdir", "-p", remote}, runtime.ExecOptions{}); err != nil {
+		return err
+	}
 
 	return filepath.WalkDir(absLocal, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && strings.HasPrefix(d.Name(), ".") {
-			return filepath.SkipDir
-		}
 		if d.IsDir() {
+			if path != absLocal && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
 		rel, _ := filepath.Rel(absLocal, path)
-		remotePath := filepath.Join(remote, rel)
+		remotePath := filepath.ToSlash(filepath.Join(remote, rel))
 
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil // skip unreadable files
 		}
-
-		remoteDir := filepath.Dir(remotePath)
-		mkdirCmd := []string{"sh", "-c", fmt.Sprintf("mkdir -p '%s'", remoteDir)}
-		_, _ = s.runtime.ExecInContainer(ctx, s.config.ContainerID, mkdirCmd, runtime.ExecOptions{})
-
-		writeCmd := []string{"sh", "-c", fmt.Sprintf("cat > '%s'", remotePath)}
-		_, err = s.runtime.ExecInContainer(ctx, s.config.ContainerID, writeCmd, runtime.ExecOptions{
-			Stdin: strings.NewReader(string(data)),
-		})
-		return err
+		if err := s.run(ctx, []string{"mkdir", "-p", filepath.ToSlash(filepath.Dir(remotePath))}, runtime.ExecOptions{}); err != nil {
+			return err
+		}
+		// The path is passed as an argument, never interpolated into the script.
+		return s.run(ctx, []string{"sh", "-c", `cat > "$1"`, "sh", remotePath},
+			runtime.ExecOptions{Stdin: strings.NewReader(string(data))})
 	})
-}
-
-// runCommand executes the dev command inside the container.
-func (s *Session) runCommand(ctx context.Context) error {
-	cmd := []string{"sh", "-c", s.config.Command}
-	result, err := s.runtime.ExecInContainer(ctx, s.config.ContainerID, cmd, runtime.ExecOptions{
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-	})
-	if err != nil {
-		return err
-	}
-	if result != nil && result.ExitCode != 0 {
-		return fmt.Errorf("exit code %d", result.ExitCode)
-	}
-	return nil
 }
 
 // detectChanges checks if any watched files have been modified since lastSync.

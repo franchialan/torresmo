@@ -68,7 +68,7 @@ type jsonRoute struct {
 // GenerateRoutesJSON serializes the mock routes to a JSON string
 // suitable for embedding in the Python server script.
 func GenerateRoutesJSON(def *MockDefinition) (string, error) {
-	var routes []jsonRoute
+	routes := []jsonRoute{} // "[]", not "null", when there are no routes
 	for _, r := range def.Routes {
 		delayMs := 0
 		if r.Response.Delay != "" {
@@ -80,11 +80,15 @@ func GenerateRoutesJSON(def *MockDefinition) (string, error) {
 		if status == 0 {
 			status = 200
 		}
+		headers := r.Response.Headers
+		if headers == nil {
+			headers = map[string]string{} // never serialise as null
+		}
 		routes = append(routes, jsonRoute{
 			Method:  strings.ToUpper(r.Method),
 			Path:    r.Path,
 			Status:  status,
-			Headers: r.Response.Headers,
+			Headers: headers,
 			Body:    r.Response.Body,
 			DelayMs: delayMs,
 		})
@@ -123,9 +127,10 @@ class MockHandler(http.server.BaseHTTPRequestHandler):
                     time.sleep(delay / 1000.0)
                 status = route.get('status', 200)
                 self.send_response(status)
-                for k, v in route.get('headers', {}).items():
+                headers = route.get('headers') or {}
+                for k, v in headers.items():
                     self.send_header(k, v)
-                if 'Content-Type' not in route.get('headers', {}):
+                if 'Content-Type' not in headers:
                     self.send_header('Content-Type', 'application/json')
                 self.end_headers()
                 body = route.get('body', '')
@@ -141,9 +146,8 @@ class MockHandler(http.server.BaseHTTPRequestHandler):
     def do_PUT(self): self.do_request()
     def do_DELETE(self): self.do_request()
     def do_PATCH(self): self.do_request()
-    def log_message(self, format, *args): pass
 
-print(f'Mock server listening on port {PORT}')
+print(f'Mock server listening on port {PORT}', flush=True)
 http.server.HTTPServer(('', PORT), MockHandler).serve_forever()
 `
 }

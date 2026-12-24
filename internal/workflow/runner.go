@@ -188,8 +188,9 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 
 	containerID, err := r.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
 		Name:    containerName,
-		Image:   actImage,
-		Command: actCmd,
+		Image:      actImage,
+		Command:    actCmd,
+		WorkingDir: "/workspace",
 		Volumes: []runtime.VolumeMount{
 			{Source: r.workdir, Target: "/workspace", ReadOnly: true},
 			{Source: "/var/run/docker.sock", Target: "/var/run/docker.sock"},

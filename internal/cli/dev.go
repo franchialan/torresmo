@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/torresmo-dev/torresmo/internal/devsession"
+	"github.com/torresmo-dev/torresmo/internal/runtime"
 )
 
 var devCmd = &cobra.Command{
@@ -71,21 +72,19 @@ Example:
 			return fmt.Errorf("pod %q has no container (phase: %s)", podName, pod.Phase)
 		}
 
-		rt, err := getRuntime()
-		if err != nil {
-			return err
-		}
-
 		cfg := devsession.SessionConfig{
 			ClusterName: clusterName,
 			Namespace:   namespace,
 			PodName:     podName,
-			ContainerID: pod.ContainerID,
 			Syncs:       syncs,
 			Command:     command,
 		}
 
-		session := devsession.NewSession(rt, cfg)
+		// Go through the orchestrator so pods running inside a node are reachable.
+		execInPod := func(ctx context.Context, cmd []string, opts runtime.ExecOptions) (*runtime.ExecResult, error) {
+			return o.ExecInPod(ctx, pod, cmd, opts)
+		}
+		session := devsession.NewSession(execInPod, cfg)
 
 		ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()

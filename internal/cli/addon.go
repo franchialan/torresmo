@@ -19,12 +19,15 @@ var addonCmd = &cobra.Command{
 }
 
 var addonInstallCmd = &cobra.Command{
-	Use:   "install <name>",
+	Use:   "install <name> | install --from-manifest <file>",
 	Short: "Install an addon",
-	Args:  cobra.ExactArgs(1),
+	Args:  addonInstallArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
-		name := args[0]
+		name := ""
+		if len(args) > 0 {
+			name = args[0]
+		}
 
 		clusterFlag, _ := cmd.Flags().GetString("cluster")
 		clusterName, err := resolveCluster(clusterFlag)
@@ -58,7 +61,14 @@ var addonInstallCmd = &cobra.Command{
 		}
 
 		if fromManifest != "" {
-			fmt.Printf("Installing addon from manifest %q...\n", fromManifest)
+			manifest, err := community.LoadManifest(fromManifest)
+			if err != nil {
+				return fmt.Errorf("failed to load addon manifest: %w", err)
+			}
+			if name != "" && name != manifest.Metadata.Name {
+				return fmt.Errorf("addon name %q does not match the manifest, which defines %q", name, manifest.Metadata.Name)
+			}
+			fmt.Printf("Installing addon %q from manifest %q...\n", manifest.Metadata.Name, fromManifest)
 
 			if err := community.InstallFromManifest(ctx, registry, fromManifest, orch, storeClient, opts); err != nil {
 				return fmt.Errorf("failed to install addon from manifest: %w", err)
@@ -262,6 +272,15 @@ var addonPublishCmd = &cobra.Command{
 		fmt.Printf("✓ Addon %q published to local store\n", manifest.Metadata.Name)
 		return nil
 	},
+}
+
+// addonInstallArgs requires an addon name, except with --from-manifest, where
+// the name comes from the manifest and may be omitted.
+func addonInstallArgs(cmd *cobra.Command, args []string) error {
+	if f, _ := cmd.Flags().GetString("from-manifest"); f != "" {
+		return cobra.MaximumNArgs(1)(cmd, args)
+	}
+	return cobra.ExactArgs(1)(cmd, args)
 }
 
 func init() {

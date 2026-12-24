@@ -273,11 +273,6 @@ var mockLogsCmd = &cobra.Command{
 			return fmt.Errorf("mock %q has no container (phase: %s)", name, pod.Phase)
 		}
 
-		rt, err := getRuntime()
-		if err != nil {
-			return err
-		}
-
 		opts := runtime.LogOptions{
 			Follow: follow,
 			Tail:   "100",
@@ -287,7 +282,7 @@ var mockLogsCmd = &cobra.Command{
 			ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 			defer stop()
 
-			reader, err := rt.ContainerLogs(ctx, pod.ContainerID, opts)
+			reader, err := o.LogsFromPod(ctx, pod, opts)
 			if err != nil {
 				return fmt.Errorf("getting mock logs: %w", err)
 			}
@@ -297,7 +292,8 @@ var mockLogsCmd = &cobra.Command{
 			return nil
 		}
 
-		reader, err := rt.ContainerLogs(ctx, pod.ContainerID, opts)
+		// Route through the node for pods running inside it, like `torresmo logs`.
+		reader, err := o.LogsFromPod(ctx, pod, opts)
 		if err != nil {
 			return fmt.Errorf("getting mock logs: %w", err)
 		}

@@ -9,8 +9,6 @@ spec:
       count: 2
   runtime: docker
   profile: standard
-  networking:
-    podCIDR: "10.244.0.0/16"
   addons:
     - name: openbao
       namespace: secrets

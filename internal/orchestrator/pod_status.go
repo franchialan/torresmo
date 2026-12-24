@@ -86,7 +86,7 @@ func (o *Orchestrator) refreshPodPhases(ctx context.Context, pods []storage.PodR
 			if states == nil {
 				continue // node not reachable: inconclusive
 			}
-			s, found := states[pod.Name]
+			s, found := states[nodeContainerName(pod)]
 			if !found {
 				s = observedState{missing: true}
 			}

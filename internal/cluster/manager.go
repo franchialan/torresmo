@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/torresmo-dev/torresmo/internal/profile"
@@ -84,9 +85,6 @@ func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int,
 		return err
 	}
 
-	if podCIDR == "" {
-		podCIDR = "10.244.0.0/16"
-	}
 	if nodeCount < 1 {
 		nodeCount = 1
 	}
@@ -99,6 +97,21 @@ func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int,
 
 	// Resolve the node image, falling back to alpine if the custom image is unavailable.
 	resolvedImage := m.resolveNodeImage(ctx)
+
+	// The network decides the pod CIDR, so it is created before anything is recorded.
+	networkName := "torresmo-" + name
+	podCIDR, err = m.createClusterNetwork(ctx, name, networkName, podCIDR)
+	if err != nil {
+		return err
+	}
+
+	// From here on, a failure removes whatever was created, so the name can be reused.
+	created := false
+	defer func() {
+		if !created {
+			m.rollbackCluster(name, networkName)
+		}
+	}()
 
 	clusterRecord := &storage.ClusterRecord{
 		Name:       name,
@@ -113,20 +126,6 @@ func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int,
 	}
 	if err := m.store.SaveCluster(ctx, clusterRecord); err != nil {
 		return fmt.Errorf("failed to save cluster: %w", err)
-	}
-
-	// Create the Docker network.
-	networkName := "torresmo-" + name
-	_, err = m.runtime.CreateNetwork(ctx, networkName, runtime.NetworkOptions{
-		Driver: "bridge",
-		Subnet: podCIDR,
-		Labels: map[string]string{
-			"torresmo.dev/managed": "true",
-			"torresmo.dev/cluster": name,
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("failed to create network: %w", err)
 	}
 
 	baseLabels := map[string]string{
@@ -230,7 +229,80 @@ func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int,
 		return fmt.Errorf("failed to update cluster status: %w", err)
 	}
 
+	created = true
 	return nil
+}
+
+// createClusterNetwork creates the cluster network and returns its subnet.
+// An explicit CIDR is used as is; otherwise the first free /16 from
+// 10.244.0.0 to 10.254.0.0 is taken, skipping ranges used by other clusters
+// or by other networks of the container runtime.
+func (m *Manager) createClusterNetwork(ctx context.Context, clusterName, networkName, requested string) (string, error) {
+	create := func(cidr string) error {
+		_, err := m.runtime.CreateNetwork(ctx, networkName, runtime.NetworkOptions{
+			Driver: "bridge",
+			Subnet: cidr,
+			Labels: map[string]string{
+				"torresmo.dev/managed": "true",
+				"torresmo.dev/cluster": clusterName,
+			},
+		})
+		return err
+	}
+
+	if requested != "" {
+		if err := create(requested); err != nil {
+			if isSubnetOverlap(err) {
+				return "", fmt.Errorf("pod CIDR %s overlaps an existing network (another cluster?); "+
+					"choose a different --pod-cidr / networking.podCIDR, or omit it to pick a free range", requested)
+			}
+			return "", fmt.Errorf("failed to create network: %w", err)
+		}
+		return requested, nil
+	}
+
+	used := map[string]bool{}
+	if clusters, err := m.store.ListClusters(ctx); err == nil {
+		for _, c := range clusters {
+			used[c.PodCIDR] = true
+		}
+	}
+	for octet := 244; octet <= 254; octet++ {
+		cidr := fmt.Sprintf("10.%d.0.0/16", octet)
+		if used[cidr] {
+			continue
+		}
+		err := create(cidr)
+		if err == nil {
+			return cidr, nil
+		}
+		if !isSubnetOverlap(err) {
+			return "", fmt.Errorf("failed to create network: %w", err)
+		}
+	}
+	return "", fmt.Errorf("no free pod CIDR between 10.244.0.0/16 and 10.254.0.0/16; pass --pod-cidr")
+}
+
+func isSubnetOverlap(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "overlaps") || strings.Contains(msg, "subnet is already used")
+}
+
+// rollbackCluster removes the containers, network and record of a cluster
+// whose creation failed. It uses a fresh context so it runs even if the
+// creation was cancelled.
+func (m *Manager) rollbackCluster(name, networkName string) {
+	ctx := context.Background()
+	if containers, err := m.runtime.ListContainers(ctx, map[string]string{
+		"torresmo.dev/managed": "true",
+		"torresmo.dev/cluster": name,
+	}); err == nil {
+		for _, c := range containers {
+			_ = m.runtime.RemoveContainer(ctx, c.ID, true)
+		}
+	}
+	_ = m.runtime.RemoveNetwork(ctx, networkName)
+	_ = m.store.DeleteCluster(ctx, name)
 }
 
 // DeleteCluster tears down a cluster and removes it from storage.
