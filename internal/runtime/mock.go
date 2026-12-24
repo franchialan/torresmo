@@ -16,6 +16,13 @@ type MockRuntime struct {
 	networks   map[string]bool
 	images     map[string]bool
 	idCounter  atomic.Int64
+	execs      []ExecCall
+}
+
+// ExecCall records a command run through ExecInContainer (test helper).
+type ExecCall struct {
+	ContainerID string
+	Cmd         []string
 }
 
 // MockContainer holds the state of a mock container.
@@ -136,9 +143,12 @@ func (m *MockRuntime) InspectContainer(_ context.Context, id string) (*Container
 	}, nil
 }
 
-func (m *MockRuntime) ExecInContainer(_ context.Context, id string, _ []string, _ ExecOptions) (*ExecResult, error) {
+func (m *MockRuntime) ExecInContainer(_ context.Context, id string, cmd []string, _ ExecOptions) (*ExecResult, error) {
 	m.mu.Lock()
 	_, ok := m.containers[id]
+	if ok {
+		m.execs = append(m.execs, ExecCall{ContainerID: id, Cmd: append([]string(nil), cmd...)})
+	}
 	m.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("container %s not found", id)
@@ -201,6 +211,19 @@ func (m *MockRuntime) NetworkExists(name string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.networks[name]
+}
+
+// ExecCalls returns the commands run in a container, oldest first (test helper).
+func (m *MockRuntime) ExecCalls(id string) [][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out [][]string
+	for _, e := range m.execs {
+		if e.ContainerID == id {
+			out = append(out, e.Cmd)
+		}
+	}
+	return out
 }
 
 // ContainerConfigOf returns the config a container was created with, or nil (test helper).

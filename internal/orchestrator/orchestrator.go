@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
+	"github.com/torresmo-dev/torresmo/internal/network"
 	"github.com/torresmo-dev/torresmo/internal/runtime"
 	"github.com/torresmo-dev/torresmo/internal/storage"
 
@@ -22,12 +22,6 @@ import (
 )
 
 var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-
-var serviceIPCounter atomic.Int64
-
-func init() {
-	serviceIPCounter.Store(10)
-}
 
 // Orchestrator manages pods, deployments, services and namespaces within a cluster.
 type Orchestrator struct {
@@ -125,13 +119,18 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 		return fmt.Errorf("pod %q must have at least one container", pod.Name)
 	}
 
-	// Check if node supports DinD
 	if o.isDinDNode(ctx, node.ContainerID) {
-		return o.createPodInNode(ctx, clusterName, pod, node)
+		err = o.createPodInNode(ctx, clusterName, pod, node)
+	} else {
+		// Fallback: create pod as sibling container
+		err = o.createPodDirect(ctx, clusterName, pod, node)
+	}
+	if err != nil {
+		return err
 	}
 
-	// Fallback: create pod as sibling container (current behavior)
-	return o.createPodDirect(ctx, clusterName, pod, node)
+	o.syncServiceDNS(ctx, clusterName)
+	return nil
 }
 
 // isDinDNode checks if a node container has Docker running inside it.
@@ -394,6 +393,7 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 		return fmt.Errorf("deleting pod record: %w", err)
 	}
 
+	o.syncServiceDNS(ctx, clusterName)
 	o.emitEvent(ctx, clusterName, namespace, "Pod", name, "Normal", "Deleted", fmt.Sprintf("Pod %q deleted", name))
 	return nil
 }
@@ -682,12 +682,9 @@ func (o *Orchestrator) ApplyService(ctx context.Context, clusterName string, svc
 		svcType = "ClusterIP"
 	}
 
-	clusterIP := fmt.Sprintf("10.244.0.%d", serviceIPCounter.Add(1))
-
-	// If updating, preserve existing cluster IP.
 	existing, err := o.store.GetService(ctx, clusterName, namespace, svc.Name)
-	if err == nil && existing.ClusterIP != "" {
-		clusterIP = existing.ClusterIP
+	if err != nil {
+		existing = nil
 	}
 
 	now := time.Now().Unix()
@@ -705,7 +702,6 @@ func (o *Orchestrator) ApplyService(ctx context.Context, clusterName string, svc
 		Type:        svcType,
 		Ports:       string(portsJSON),
 		Selector:    string(selectorJSON),
-		ClusterIP:   clusterIP,
 		CreatedAt:   createdAt,
 		UpdatedAt:   now,
 	}
@@ -713,7 +709,20 @@ func (o *Orchestrator) ApplyService(ctx context.Context, clusterName string, svc
 		return fmt.Errorf("saving service: %w", err)
 	}
 
-	o.emitEvent(ctx, clusterName, namespace, "Service", svc.Name, "Normal", "Applied", fmt.Sprintf("Service %q applied with ClusterIP %s", svc.Name, clusterIP))
+	o.syncServiceDNS(ctx, clusterName)
+
+	msg := fmt.Sprintf("Service %q applied (no backing pod yet)", svc.Name)
+	if rec, err := o.store.GetService(ctx, clusterName, namespace, svc.Name); err == nil && rec.ClusterIP != "" {
+		msg = fmt.Sprintf("Service %q applied, endpoint %s", svc.Name, rec.ClusterIP)
+	}
+	o.emitEvent(ctx, clusterName, namespace, "Service", svc.Name, "Normal", "Applied", msg)
+
+	for _, p := range svc.Spec.Ports {
+		if p.TargetPort != 0 && p.Port != p.TargetPort {
+			o.emitEvent(ctx, clusterName, namespace, "Service", svc.Name, "Warning", "PortRemapUnsupported",
+				fmt.Sprintf("port %d differs from targetPort %d; in-cluster clients must connect to %s:%d", p.Port, p.TargetPort, svc.Name, p.TargetPort))
+		}
+	}
 	return nil
 }
 
@@ -726,8 +735,58 @@ func (o *Orchestrator) DeleteService(ctx context.Context, clusterName, namespace
 		return fmt.Errorf("deleting service record: %w", err)
 	}
 
+	o.syncServiceDNS(ctx, clusterName)
 	o.emitEvent(ctx, clusterName, namespace, "Service", name, "Normal", "Deleted", fmt.Sprintf("Service %q deleted", name))
 	return nil
+}
+
+// --- Service discovery ---
+
+// syncServiceDNS points every service at its backing pod and rewrites the
+// managed /etc/hosts section of every running pod accordingly.
+//
+// A service resolves to the address serving its pod's declared ports (see
+// network.PodHost) and is recorded as the service's ClusterIP. Services with
+// no backing pod get no entry. It is best effort: pods whose image cannot run
+// the update (e.g. no shell) are skipped, and errors never fail the caller.
+func (o *Orchestrator) syncServiceDNS(ctx context.Context, clusterName string) {
+	services, err := o.store.ListServices(ctx, clusterName, "")
+	if err != nil {
+		return
+	}
+	pods, err := o.store.ListPods(ctx, clusterName, "")
+	if err != nil {
+		return
+	}
+
+	now := time.Now().Unix()
+	var entries []network.DNSEntry
+	for i := range services {
+		svc := &services[i]
+		ip := ""
+		if pod := network.SelectServicePod(svc, pods); pod != nil {
+			if host, err := network.PodHost(ctx, o.store, pod); err == nil {
+				ip = host
+			}
+		}
+		if svc.ClusterIP != ip {
+			svc.ClusterIP = ip
+			svc.UpdatedAt = now
+			_ = o.store.SaveService(ctx, svc)
+		}
+		if ip != "" {
+			entries = append(entries, network.DNSEntry{ServiceName: svc.Name, Namespace: svc.Namespace, ClusterIP: ip})
+		}
+	}
+
+	for i := range pods {
+		pod := &pods[i]
+		if pod.Phase != "Running" || pod.ContainerID == "" {
+			continue
+		}
+		cmd := network.HostsUpdateCommand(network.BuildHostsBlock(entries, pod.Namespace))
+		_, _ = o.ExecInPod(ctx, pod, cmd, runtime.ExecOptions{})
+	}
 }
 
 // --- Event methods ---

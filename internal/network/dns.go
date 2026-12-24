@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/torresmo-dev/torresmo/internal/runtime"
@@ -38,6 +39,61 @@ func BuildHostsEntries(entries []DNSEntry) string {
 		sb.WriteString(fmt.Sprintf("%s\t%s %s %s\n", e.ClusterIP, fqdn, svc, short))
 	}
 	return sb.String()
+}
+
+const (
+	hostsBlockBegin = "# BEGIN torresmo services"
+	hostsBlockEnd   = "# END torresmo services"
+)
+
+// BuildHostsBlock renders the managed /etc/hosts section for a pod in podNamespace.
+// Every service resolves as <svc>.<ns>, <svc>.<ns>.svc and <svc>.<ns>.svc.torresmo.local;
+// services in the pod's own namespace also resolve by their short name.
+// It returns "" when there are no entries, which removes the section.
+func BuildHostsBlock(entries []DNSEntry, podNamespace string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	sorted := append([]DNSEntry(nil), entries...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Namespace != sorted[j].Namespace {
+			return sorted[i].Namespace < sorted[j].Namespace
+		}
+		return sorted[i].ServiceName < sorted[j].ServiceName
+	})
+
+	var sb strings.Builder
+	sb.WriteString(hostsBlockBegin + "\n")
+	for _, e := range sorted {
+		names := []string{
+			fmt.Sprintf("%s.%s.svc.torresmo.local", e.ServiceName, e.Namespace),
+			fmt.Sprintf("%s.%s.svc", e.ServiceName, e.Namespace),
+			fmt.Sprintf("%s.%s", e.ServiceName, e.Namespace),
+		}
+		if e.Namespace == podNamespace {
+			names = append(names, e.ServiceName)
+		}
+		sb.WriteString(e.ClusterIP + "\t" + strings.Join(names, " ") + "\n")
+	}
+	sb.WriteString(hostsBlockEnd + "\n")
+	return sb.String()
+}
+
+// hostsUpdateScript replaces the managed section of a hosts file in place.
+// The file is rewritten rather than replaced because container runtimes
+// bind-mount /etc/hosts. The block is passed as $1 so it is never parsed by the shell.
+const hostsUpdateScript = `f="$2"; t=/tmp/.torresmo-hosts.$$
+sed '/^` + hostsBlockBegin + `$/,/^` + hostsBlockEnd + `$/d' "$f" > "$t" || exit 1
+{ cat "$t"; [ -n "$(tail -c 1 "$t")" ] && echo; printf '%s' "$1"; } > "$f"
+rc=$?; rm -f "$t"; exit $rc`
+
+// HostsUpdateCommand returns the command that installs block into /etc/hosts.
+func HostsUpdateCommand(block string) []string {
+	return hostsUpdateCommand(block, "/etc/hosts")
+}
+
+func hostsUpdateCommand(block, path string) []string {
+	return []string{"sh", "-c", hostsUpdateScript, "sh", block, path}
 }
 
 // UpdateContainerHosts injects hosts entries into a running container's /etc/hosts
