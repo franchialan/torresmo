@@ -28,13 +28,17 @@ type WorkflowFile struct {
 
 // RunOptions configures a workflow run.
 type RunOptions struct {
-	WorkflowFile string            // specific workflow file, or empty for all
-	Job          string            // specific job, or empty for all
-	Event        string            // trigger event (default: "push")
+	WorkflowFile string // specific workflow file, or empty for all
+	Job          string // specific job, or empty for all
+	Event        string // trigger event (default: "push")
 	Verbose      bool
 	DryRun       bool
 	Secrets      map[string]string
 	Env          map[string]string
+	// Network is the container network job containers join, e.g. a cluster's
+	// environment network so jobs reach its services by name. Empty keeps
+	// act's default.
+	Network string
 }
 
 // RunResult contains the outcome of a workflow execution.
@@ -154,26 +158,7 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 	// Fallback: run act inside a Docker container
 	actImage := "ghcr.io/catthehacker/ubuntu:act-latest"
 
-	actCmd := []string{"act", event}
-
-	if opts.WorkflowFile != "" {
-		actCmd = append(actCmd, "-W", ".github/workflows/"+opts.WorkflowFile)
-	}
-	if opts.Job != "" {
-		actCmd = append(actCmd, "-j", opts.Job)
-	}
-	if opts.Verbose {
-		actCmd = append(actCmd, "-v")
-	}
-	if opts.DryRun {
-		actCmd = append(actCmd, "-n")
-	}
-	for k, v := range opts.Secrets {
-		actCmd = append(actCmd, "-s", k+"="+v)
-	}
-	for k, v := range opts.Env {
-		actCmd = append(actCmd, "--env", k+"="+v)
-	}
+	actCmd := append([]string{"act", event}, actFlags(opts)...)
 
 	start := time.Now()
 
@@ -187,7 +172,7 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 	}
 
 	containerID, err := r.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
-		Name:    containerName,
+		Name:       containerName,
 		Image:      actImage,
 		Command:    actCmd,
 		WorkingDir: "/workspace",
@@ -242,6 +227,43 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 	return []RunResult{result}, nil
 }
 
+// actFlags returns the act flags for the run options. Secrets and variables
+// are sorted so the command line is stable.
+func actFlags(opts RunOptions) []string {
+	var args []string
+	if opts.WorkflowFile != "" {
+		args = append(args, "-W", ".github/workflows/"+opts.WorkflowFile)
+	}
+	if opts.Job != "" {
+		args = append(args, "-j", opts.Job)
+	}
+	if opts.Verbose {
+		args = append(args, "-v")
+	}
+	if opts.DryRun {
+		args = append(args, "-n")
+	}
+	for _, k := range sortedKeys(opts.Secrets) {
+		args = append(args, "-s", k+"="+opts.Secrets[k])
+	}
+	for _, k := range sortedKeys(opts.Env) {
+		args = append(args, "--env", k+"="+opts.Env[k])
+	}
+	if opts.Network != "" {
+		args = append(args, "--network", opts.Network)
+	}
+	return args
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // defaultActPlatforms are the images act's first-run prompt calls "Medium".
 var defaultActPlatforms = []string{
 	"-P", "ubuntu-latest=catthehacker/ubuntu:act-latest",
@@ -282,26 +304,7 @@ func (r *Runner) runLocalAct(ctx context.Context, opts RunOptions, start time.Ti
 		event = "push"
 	}
 
-	args := []string{event}
-
-	if opts.WorkflowFile != "" {
-		args = append(args, "-W", ".github/workflows/"+opts.WorkflowFile)
-	}
-	if opts.Job != "" {
-		args = append(args, "-j", opts.Job)
-	}
-	if opts.Verbose {
-		args = append(args, "-v")
-	}
-	if opts.DryRun {
-		args = append(args, "-n")
-	}
-	for k, v := range opts.Secrets {
-		args = append(args, "-s", k+"="+v)
-	}
-	for k, v := range opts.Env {
-		args = append(args, "--env", k+"="+v)
-	}
+	args := append([]string{event}, actFlags(opts)...)
 	if !hasActConfig(r.workdir) {
 		// Without a config file, act asks interactively which images to use and
 		// fails when there is no terminal (CI, scripts). Use act's "Medium" images.

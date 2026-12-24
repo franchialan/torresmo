@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/torresmo-dev/torresmo/internal/network"
 	"github.com/torresmo-dev/torresmo/internal/workflow"
 )
 
@@ -54,7 +55,10 @@ var workflowRunCmd = &cobra.Command{
 	Long: `Run GitHub Actions workflows locally using act.
 
 If act is not installed, it will be run inside a Docker container.
-Install act for faster execution: brew install act`,
+Install act for faster execution: brew install act
+
+With --cluster, job containers join the cluster's network and reach its
+services by name, e.g. postgres.default:5432 or redis.default:6379.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		workdir, _ := os.Getwd()
 
@@ -65,6 +69,7 @@ Install act for faster execution: brew install act`,
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 		secretStrs, _ := cmd.Flags().GetStringArray("secret")
 		envStrs, _ := cmd.Flags().GetStringArray("env")
+		clusterName, _ := cmd.Flags().GetString("cluster")
 
 		if len(args) > 0 && file == "" {
 			file = args[0]
@@ -91,7 +96,17 @@ Install act for faster execution: brew install act`,
 			return err
 		}
 
-		_, store, _ := initDeps()
+		mgr, store, _ := initDeps()
+		var jobNetwork string
+		if clusterName != "" {
+			if mgr == nil {
+				return fmt.Errorf("cannot look up cluster %q", clusterName)
+			}
+			if _, err := mgr.GetCluster(context.Background(), clusterName); err != nil {
+				return fmt.Errorf("cluster %q not found", clusterName)
+			}
+			jobNetwork = network.NetworkName(clusterName)
+		}
 		runner := workflow.NewRunner(rt, store, workdir)
 
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -107,6 +122,9 @@ Install act for faster execution: brew install act`,
 			fmt.Printf("  Job: %s\n", job)
 		}
 		fmt.Printf("  Event: %s\n", event)
+		if clusterName != "" {
+			fmt.Printf("  Cluster: %s (jobs reach its services as <service>.<namespace>)\n", clusterName)
+		}
 		if dryRun {
 			fmt.Println("  Mode: dry-run")
 		}
@@ -120,6 +138,7 @@ Install act for faster execution: brew install act`,
 			DryRun:       dryRun,
 			Secrets:      secrets,
 			Env:          env,
+			Network:      jobNetwork,
 		})
 		if err != nil {
 			return fmt.Errorf("workflow run failed: %w", err)
@@ -160,6 +179,7 @@ func init() {
 	workflowRunCmd.Flags().Bool("dry-run", false, "show what would be run without executing")
 	workflowRunCmd.Flags().StringArray("secret", nil, "secrets (KEY=VALUE, repeatable)")
 	workflowRunCmd.Flags().StringArray("env", nil, "environment variables (KEY=VALUE, repeatable)")
+	workflowRunCmd.Flags().String("cluster", "", "cluster whose services the jobs can reach by name")
 
 	workflowCmd.AddCommand(workflowListCmd)
 	workflowCmd.AddCommand(workflowRunCmd)
