@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/torresmo-dev/torresmo/internal/runtime"
@@ -70,8 +71,13 @@ type Session struct {
 	out    io.Writer
 	poll   time.Duration
 
-	mu      sync.Mutex
-	cmdDone chan struct{} // closed when the running command exits; nil when none
+	mu  sync.Mutex
+	cmd *commandRun // the running command; nil when none
+}
+
+type commandRun struct {
+	done    chan struct{} // closed when the command exits
+	stopped atomic.Bool   // set when the session stops it on purpose
 }
 
 func NewSession(exec Executor, cfg SessionConfig) *Session {
@@ -131,17 +137,19 @@ func (s *Session) Start(ctx context.Context) error {
 
 // startCommand runs the command in the background, streaming its output.
 func (s *Session) startCommand(ctx context.Context) {
-	done := make(chan struct{})
+	run := &commandRun{done: make(chan struct{})}
 	s.mu.Lock()
-	s.cmdDone = done
+	s.cmd = run
 	s.mu.Unlock()
 
 	go func() {
-		defer close(done)
+		defer close(run.done)
 		res, err := s.exec(ctx, []string{"sh", "-c", launchScript, "sh", pidFile, s.config.Command},
 			runtime.ExecOptions{Stdout: s.out, Stderr: s.out})
 		switch {
-		case err != nil && ctx.Err() == nil:
+		case run.stopped.Load() || ctx.Err() != nil:
+			// Stopped by the session for a restart or on exit: not a failure.
+		case err != nil:
 			fmt.Fprintf(s.out, "  ⚠ Command failed: %v\n", err)
 		case err == nil && res != nil && res.ExitCode != 0:
 			fmt.Fprintf(s.out, "  ⚠ Command exited with code %d\n", res.ExitCode)
@@ -151,17 +159,21 @@ func (s *Session) startCommand(ctx context.Context) {
 
 // stopCommand terminates the running command, if any, and waits for it to end.
 func (s *Session) stopCommand() {
+	s.mu.Lock()
+	run := s.cmd
+	s.cmd = nil
+	s.mu.Unlock()
+	if run != nil {
+		run.stopped.Store(true)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = s.exec(ctx, []string{"sh", "-c", stopScript, "sh", pidFile}, runtime.ExecOptions{})
 
-	s.mu.Lock()
-	done := s.cmdDone
-	s.cmdDone = nil
-	s.mu.Unlock()
-	if done != nil {
+	if run != nil {
 		select {
-		case <-done:
+		case <-run.done:
 		case <-ctx.Done():
 		}
 	}

@@ -80,8 +80,12 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func newTestSession(f *fakePod, dir, command string) *Session {
+	return newTestSessionOut(f, dir, command, io.Discard)
+}
+
+func newTestSessionOut(f *fakePod, dir, command string, out io.Writer) *Session {
 	s := NewSession(f.exec, SessionConfig{PodName: "web", Syncs: []SyncRule{{Local: dir, Remote: "/srv/app"}}, Command: command})
-	s.out = io.Discard
+	s.out = out
 	s.poll = 20 * time.Millisecond
 	return s
 }
@@ -133,7 +137,8 @@ func TestLongRunningCommandIsRestartedOnChange(t *testing.T) {
 	f := newFakePod()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- newTestSession(f, dir, "go run .").Start(ctx) }()
+	var out syncBuffer
+	go func() { done <- newTestSessionOut(f, dir, "go run .", &out).Start(ctx) }()
 
 	// The command never exits on its own; the session must keep watching anyway.
 	waitFor(t, "first launch", func() bool { l, _ := f.counts(); return l == 1 })
@@ -162,4 +167,24 @@ func TestLongRunningCommandIsRestartedOnChange(t *testing.T) {
 	if _, stops := f.counts(); stops != 3 {
 		t.Errorf("stops = %d, want 3", stops)
 	}
+	if strings.Contains(out.String(), "exited with code") {
+		t.Errorf("an intentional restart was reported as a failure:\n%s", out.String())
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (w *syncBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *syncBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }
