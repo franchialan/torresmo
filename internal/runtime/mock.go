@@ -17,6 +17,7 @@ type MockRuntime struct {
 	images     map[string]bool
 	idCounter  atomic.Int64
 	execs      []ExecCall
+	onExec     func(id string, cmd []string) *ExecResult
 }
 
 // ExecCall records a command run through ExecInContainer (test helper).
@@ -31,6 +32,8 @@ type MockContainer struct {
 	Config *ContainerConfig
 	State  string // "created", "running", "stopped"
 	IP     string
+	// ExitCode is reported by InspectContainer once the container has exited.
+	ExitCode int
 }
 
 // NewMockRuntime creates a MockRuntime pre-loaded with common images.
@@ -134,6 +137,7 @@ func (m *MockRuntime) InspectContainer(_ context.Context, id string) (*Container
 			State:  c.State,
 			Labels: c.Config.Labels,
 		},
+		ExitCode: c.ExitCode,
 		NetworkSettings: NetworkSettings{
 			IPAddress: c.IP,
 			Networks: map[string]NetworkEndpoint{
@@ -149,9 +153,15 @@ func (m *MockRuntime) ExecInContainer(_ context.Context, id string, cmd []string
 	if ok {
 		m.execs = append(m.execs, ExecCall{ContainerID: id, Cmd: append([]string(nil), cmd...)})
 	}
+	onExec := m.onExec
 	m.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("container %s not found", id)
+	}
+	if onExec != nil {
+		if r := onExec(id, cmd); r != nil {
+			return r, nil
+		}
 	}
 	return &ExecResult{ExitCode: 0, Output: ""}, nil
 }
@@ -211,6 +221,24 @@ func (m *MockRuntime) NetworkExists(name string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.networks[name]
+}
+
+// SetExited marks a container as exited with the given code (test helper).
+func (m *MockRuntime) SetExited(id string, code int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.containers[id]; ok {
+		c.State = "exited"
+		c.ExitCode = code
+	}
+}
+
+// OnExec installs a handler that can answer ExecInContainer calls; returning
+// nil falls back to the default empty success (test helper).
+func (m *MockRuntime) OnExec(fn func(id string, cmd []string) *ExecResult) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onExec = fn
 }
 
 // ExecCalls returns the commands run in a container, oldest first (test helper).

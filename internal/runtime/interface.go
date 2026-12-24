@@ -77,6 +77,8 @@ type Container struct {
 
 type ContainerDetail struct {
 	Container
+	// ExitCode is the exit code of the main process; meaningful once State is "exited".
+	ExitCode        int
 	NetworkSettings NetworkSettings
 	Mounts          []Mount
 }
