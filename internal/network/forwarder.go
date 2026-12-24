@@ -33,25 +33,30 @@ func (e Endpoint) String() string {
 	return net.JoinHostPort(e.Host, strconv.Itoa(e.Port))
 }
 
-// PodEndpoint returns the address, reachable from the cluster network, that
-// serves the given pod port.
+// PodEndpoint returns the name and port, resolvable on the cluster network,
+// that serve the given pod port. Forwards use names rather than IPs, so they
+// follow a pod whose address changes.
 func PodEndpoint(pod *storage.PodRecord, port int) (Endpoint, error) {
-	if port <= 0 || port > 65535 {
-		return Endpoint{}, fmt.Errorf("invalid port %d", port)
-	}
-	host, err := PodHost(pod)
-	if err != nil {
+	if err := validPort(port); err != nil {
 		return Endpoint{}, err
 	}
-	return Endpoint{Host: host, Port: port}, nil
+	return Endpoint{Host: pod.Name + "." + pod.Namespace, Port: port}, nil
 }
 
-// PodHost returns the pod's IP on the cluster network.
-func PodHost(pod *storage.PodRecord) (string, error) {
-	if pod.PodIP == "" {
-		return "", fmt.Errorf("pod %q has no IP address (phase: %s)", pod.Name, pod.Phase)
+// ServiceEndpoint returns the name and port at which a service is served on
+// the cluster network: its pods, or its relay when it remaps ports.
+func ServiceEndpoint(svc *storage.ServiceRecord, port int) (Endpoint, error) {
+	if err := validPort(port); err != nil {
+		return Endpoint{}, err
 	}
-	return pod.PodIP, nil
+	return Endpoint{Host: svc.Name + "." + svc.Namespace, Port: port}, nil
+}
+
+func validPort(port int) error {
+	if port <= 0 || port > 65535 {
+		return fmt.Errorf("invalid port %d", port)
+	}
+	return nil
 }
 
 // SelectServicePod picks the pod backing a service, preferring running pods.

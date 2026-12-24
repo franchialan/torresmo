@@ -138,7 +138,7 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 
 		var forwarded []envPort
 		for _, p := range ports {
-			pf, err := hf.service(ctx, svc, p.TargetPort, p.Port)
+			pf, err := hf.service(ctx, svc, p.Port, p.Port)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "warning: failed to forward port %d for service %q: %v\n", p.Port, svc.Name, err)
 				continue
@@ -147,7 +147,7 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 			forwarded = append(forwarded, envPort{Name: p.Name, TargetPort: p.TargetPort, LocalPort: pf.LocalPort})
 
 			if !envMode {
-				fmt.Printf("Forwarding localhost:%d → service/%s:%d\n", pf.LocalPort, svc.Name, p.TargetPort)
+				fmt.Printf("Forwarding localhost:%d → service/%s:%d\n", pf.LocalPort, svc.Name, p.Port)
 			}
 		}
 		if envMode {
