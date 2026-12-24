@@ -19,16 +19,13 @@ var chatCmd = &cobra.Command{
 	Short: "Start an interactive AI chat session",
 	Long:  "Start an interactive conversation with the Torresmo AI agent powered by Ollama.",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ag, err := initAgent()
+		model, _ := cmd.Flags().GetString("model")
+		ag, err := initAgent(model)
 		if err != nil {
 			return err
 		}
-
-		model, _ := cmd.Flags().GetString("model")
-
-		cfg := agent.LoadConfig()
 		if model == "" {
-			model = cfg.Agent.Model
+			model = agent.LoadConfig().Agent.Model
 		}
 
 		fmt.Printf("🐷 Torresmo Chat v%s (ollama/%s)\n", Version, model)

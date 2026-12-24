@@ -14,11 +14,13 @@ spec:
     spec:
       containers:
         - name: api
-          image: my-api:latest
+          # Replace with your application image.
+          image: nginx:alpine
           ports:
-            - containerPort: 8080
+            - containerPort: 80
           env:
+            # Addons from torresmo-env.yaml, reachable by service name.
             - name: REDIS_URL
               value: "redis.default:6379"
             - name: DATABASE_URL
-              value: "postgres://dev:dev@postgres.default:5432/myapp"
+              value: "postgres://dev:torresmo@postgres.default:5432/myapp"

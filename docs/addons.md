@@ -285,7 +285,9 @@ torresmo proxy grafana-0 3000:3000
 
 ### Istio
 
-Service mesh for traffic management, security, and observability.
+> **Experimental:** this addon runs the `istiod` control plane (Pilot) on its own. There is no Kubernetes API for it to watch and no sidecar injection, so it does not provide traffic management or mTLS between your pods.
+
+Service mesh control plane.
 
 | Property | Value |
 |---|---|
@@ -774,7 +776,7 @@ torresmo addon search
 # Output:
 # NAME         DESCRIPTION
 # grafana      Observability dashboards and visualization
-# istio        Service mesh for traffic management, security, and observability
+# istio        Istio control plane, istiod (experimental: no sidecar injection or traffic management)
 # jaeger       Distributed tracing system
 # kafka        Distributed event streaming platform
 # localstack   AWS cloud service emulator (S3, KMS, STS, IAM, SSM, SQS, SNS, Lambda)

@@ -111,50 +111,73 @@ var snapshotListCmd = &cobra.Command{
 
 var snapshotRestoreCmd = &cobra.Command{
 	Use:   "restore <name>",
-	Short: "Restore a cluster from a snapshot",
-	Args:  cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		name := args[0]
+	Short: "Recreate the resources recorded in a snapshot",
+	Long: `Recreate the namespaces, addons (with their version and config),
+deployments, services and standalone pods recorded in a snapshot.
 
-		_, store, err := initDeps()
+Snapshots hold configuration, not the data inside containers: databases come
+back empty. Restoring is additive: missing resources are created, existing
+ones are left as is, and resources created after the snapshot are kept. The
+cluster is created if it does not exist.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ctx := context.Background()
+		target, _ := cmd.Flags().GetString("cluster")
+
+		clusters, store, err := initDeps()
 		if err != nil {
 			return err
 		}
-
+		o, err := getOrchestrator()
+		if err != nil {
+			return err
+		}
+		registry, err := getAddonRegistry()
+		if err != nil {
+			return err
+		}
 		mgr, err := snapshot.NewManager(store)
 		if err != nil {
 			return err
 		}
-
-		snap, err := mgr.Get(name)
+		snap, err := mgr.Get(args[0])
 		if err != nil {
 			return err
 		}
 
-		fmt.Printf("Snapshot: %s\n", snap.Name)
-		fmt.Printf("Cluster:  %s\n", snap.ClusterName)
-		fmt.Printf("Created:  %s\n", snap.CreatedAt.Format("2006-01-02 15:04:05"))
-		fmt.Println()
-		fmt.Println("Would restore:")
-		fmt.Printf("  Nodes:       %d\n", len(snap.Nodes))
-		fmt.Printf("  Namespaces:  %d\n", len(snap.Namespaces))
-		fmt.Printf("  Pods:        %d\n", len(snap.Pods))
-		fmt.Printf("  Services:    %d\n", len(snap.Services))
-		fmt.Printf("  Deployments: %d\n", len(snap.Deployments))
-		fmt.Printf("  Addons:      %d\n", len(snap.Addons))
+		into := target
+		if into == "" {
+			into = snap.ClusterName
+		}
+		fmt.Printf("🐷 Restoring snapshot %q (%s) into cluster %q...\n", snap.Name, snap.CreatedAt.Format("2006-01-02 15:04"), into)
 
-		if len(snap.Addons) > 0 {
-			fmt.Println()
-			fmt.Println("Addons:")
-			for _, a := range snap.Addons {
-				fmt.Printf("  - %s (v%s) [%s]\n", a.Name, a.Version, a.Phase)
-			}
+		restorer := &snapshot.Restorer{Store: store, Orch: o, Addons: registry, Clusters: clusters}
+		rep, err := restorer.Restore(ctx, snap, target)
+		if err != nil {
+			return err
 		}
 
-		fmt.Println()
-		fmt.Println("Note: Full restore requires recreating cluster resources.")
-		fmt.Println("Use 'torresmo create cluster' and 'torresmo addon install' to recreate manually.")
+		if rep.CreatedCluster {
+			fmt.Printf("  ✓ Created cluster %q\n", rep.Cluster)
+		}
+		for _, r := range rep.Restored {
+			fmt.Printf("  ✓ %s\n", r)
+		}
+		if len(rep.Existing) > 0 {
+			fmt.Printf("  • %d already present, left as is\n", len(rep.Existing))
+		}
+		for _, e := range rep.Failed {
+			fmt.Printf("  ✗ %v\n", e)
+		}
+		if rep.Untouched > 0 {
+			fmt.Printf("  • %d addon(s)/deployment(s) not in the snapshot were kept\n", rep.Untouched)
+		}
+		fmt.Println("  Note: snapshots restore configuration, not the data inside containers.")
 
+		if len(rep.Failed) > 0 {
+			return fmt.Errorf("restore incomplete: %d resource(s) failed", len(rep.Failed))
+		}
+		fmt.Println("✓ Snapshot restored")
 		return nil
 	},
 }
@@ -261,6 +284,7 @@ func init() {
 
 	snapshotCmd.AddCommand(snapshotCreateCmd)
 	snapshotCmd.AddCommand(snapshotListCmd)
+	snapshotRestoreCmd.Flags().String("cluster", "", "cluster to restore into (default: the snapshot's cluster; created if missing)")
 	snapshotCmd.AddCommand(snapshotRestoreCmd)
 	snapshotCmd.AddCommand(snapshotDeleteCmd)
 	snapshotCmd.AddCommand(snapshotExportCmd)

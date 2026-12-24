@@ -22,4 +22,4 @@ spec:
     - name: prometheus
     - name: grafana
   manifests:
-    - ./k8s/
+    - ./manifests/

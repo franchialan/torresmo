@@ -242,6 +242,34 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 	return []RunResult{result}, nil
 }
 
+// defaultActPlatforms are the images act's first-run prompt calls "Medium".
+var defaultActPlatforms = []string{
+	"-P", "ubuntu-latest=catthehacker/ubuntu:act-latest",
+	"-P", "ubuntu-24.04=catthehacker/ubuntu:act-24.04",
+	"-P", "ubuntu-22.04=catthehacker/ubuntu:act-22.04",
+}
+
+// hasActConfig reports whether act has a config file it would read, in which
+// case its image choices are left alone.
+func hasActConfig(workdir string) bool {
+	candidates := []string{filepath.Join(workdir, ".actrc")}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".actrc"))
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		candidates = append(candidates, filepath.Join(xdg, "act", "actrc"))
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		candidates = append(candidates, filepath.Join(dir, "act", "actrc"))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // runLocalAct tries to run act if it's installed locally.
 func (r *Runner) runLocalAct(ctx context.Context, opts RunOptions, start time.Time) ([]RunResult, error) {
 	actPath, err := exec.LookPath("act")
@@ -273,6 +301,11 @@ func (r *Runner) runLocalAct(ctx context.Context, opts RunOptions, start time.Ti
 	}
 	for k, v := range opts.Env {
 		args = append(args, "--env", k+"="+v)
+	}
+	if !hasActConfig(r.workdir) {
+		// Without a config file, act asks interactively which images to use and
+		// fails when there is no terminal (CI, scripts). Use act's "Medium" images.
+		args = append(args, defaultActPlatforms...)
 	}
 
 	cmd := exec.CommandContext(ctx, actPath, args...)

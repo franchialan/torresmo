@@ -194,7 +194,7 @@ func init() {
 	tunnelCmd.Flags().StringP("namespace", "n", "default", "namespace")
 	tunnelCmd.Flags().Int("port", 0, "remote port on the pod")
 	tunnelCmd.Flags().Int("local-port", 0, "local port (defaults to --port)")
-	tunnelCmd.Flags().String("provider", "local", "tunnel provider (local, cloudflared)")
+	tunnelCmd.Flags().String("provider", "local", "tunnel provider: local, or cloudflared (experimental: the public URL is not shown)")
 	tunnelCmd.Flags().Bool("auto", false, "auto-tunnel all services in the cluster")
 	addCommand(tunnelCmd)
 }

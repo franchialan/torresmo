@@ -137,7 +137,7 @@ torresmo addon install postgres       # Relational DB (port 5432)
 torresmo addon install mongodb        # Document DB (port 27017)
 torresmo addon install prometheus     # Monitoring (port 9090)
 torresmo addon install grafana        # Dashboards (port 3000)
-torresmo addon install istio          # Service mesh
+torresmo addon install istio          # Istio control plane (experimental)
 torresmo addon install jaeger         # Distributed tracing (port 16686)
 torresmo addon install kafka          # Event streaming (port 9092)
 torresmo addon install nats           # Messaging (port 4222)
@@ -192,14 +192,16 @@ Test locally with the **exact same containers** that run in your CI. No more "wo
 
 ### 📸 Environment Snapshots
 
-Save and restore your entire cluster state — perfect for risky migrations:
+Save your cluster's setup and bring it back, or clone it into a new cluster:
 
 ```bash
-torresmo snapshot create --name "before-migration"
-# ... run migration, things break ...
-torresmo snapshot restore "before-migration"
-# Back to the good state.
+torresmo snapshot create --name "baseline"
+# ... experiment: remove addons, scale deployments, delete pods ...
+torresmo snapshot restore baseline                  # recreate what is missing
+torresmo snapshot restore baseline --cluster copy   # or rebuild it in a new cluster
 ```
+
+Snapshots capture configuration (addons with their config, deployments, services, pods), not the data inside containers.
 
 ### 🔌 One-Command Team Onboarding
 

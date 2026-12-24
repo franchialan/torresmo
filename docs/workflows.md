@@ -19,7 +19,9 @@ Torresmo uses `act` to run workflows. Install it for best performance:
 brew install act    # macOS
 ```
 
-If `act` is not installed, Torresmo will automatically run it inside a Docker container (slower first time due to image download).
+Install `act` before running workflows. If it is not installed, Torresmo tries to run it inside a Docker container; this fallback is **experimental** and may not work.
+
+On a machine without an act configuration file, Torresmo passes act's default "Medium" images (`catthehacker/ubuntu:act-*`), so the first run does not stop at act's interactive image prompt. An existing `.actrc` is respected.
 
 ## Quick Start
 
@@ -201,7 +203,7 @@ Some differences between GitHub-hosted runners and act:
 ```bash
 # Install act
 brew install act          # macOS
-# Or Torresmo will use a Docker container (slower)
+# Without act, Torresmo tries an experimental Docker fallback
 ```
 
 ## See Also
