@@ -99,66 +99,10 @@ var shareExportCmd = &cobra.Command{
 
 var shareImportCmd = &cobra.Command{
 	Use:   "import <file>",
-	Short: "Import cluster state from a bundle",
+	Short: "Create the environment described by a bundle (same as up -f <file>)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		file := args[0]
-
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return fmt.Errorf("reading file: %w", err)
-		}
-
-		var env v1.Environment
-		if err := yaml.Unmarshal(data, &env); err != nil {
-			return fmt.Errorf("parsing environment: %w", err)
-		}
-
-		if env.APIVersion != "torresmo.io/v1" {
-			return fmt.Errorf("unsupported apiVersion %q (expected torresmo.io/v1)", env.APIVersion)
-		}
-		if env.Kind != "Environment" {
-			return fmt.Errorf("unexpected kind %q (expected Environment)", env.Kind)
-		}
-
-		nodeCount := 0
-		for _, n := range env.Spec.Cluster.Nodes {
-			c := n.Count
-			if c < 1 {
-				c = 1
-			}
-			nodeCount += c
-		}
-
-		fmt.Printf("Environment: %s\n", env.Name)
-		fmt.Printf("Profile:     %s\n", env.Spec.Cluster.Profile)
-		fmt.Printf("Nodes:       %d\n", nodeCount)
-		fmt.Println()
-
-		if len(env.Spec.Addons) > 0 {
-			fmt.Println("Addons:")
-			for _, a := range env.Spec.Addons {
-				version := a.Version
-				if version == "" {
-					version = "latest"
-				}
-				fmt.Printf("  - %s (v%s)\n", a.Name, version)
-			}
-			fmt.Println()
-		}
-
-		if len(env.Spec.Manifests) > 0 {
-			fmt.Println("Manifests:")
-			for _, m := range env.Spec.Manifests {
-				fmt.Printf("  - %s\n", m)
-			}
-			fmt.Println()
-		}
-
-		fmt.Println("To create this environment, run:")
-		fmt.Printf("  torresmo up -f %s\n", file)
-
-		return nil
+		return runUp(context.Background(), args[0])
 	},
 }
 
