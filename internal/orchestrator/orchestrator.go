@@ -77,6 +77,9 @@ func (o *Orchestrator) DeleteNamespace(ctx context.Context, clusterName, name st
 	if len(pods) > 0 {
 		return fmt.Errorf("cannot delete namespace %q: %d pods still exist", name, len(pods))
 	}
+	if err := o.removeNamespaceRelays(ctx, clusterName, name); err != nil {
+		return err
+	}
 	if err := o.removeNamespaceNetwork(ctx, clusterName, name); err != nil {
 		return err
 	}
@@ -517,21 +520,22 @@ func (o *Orchestrator) ApplyService(ctx context.Context, clusterName string, svc
 		return fmt.Errorf("saving service: %w", err)
 	}
 
+	// The pods' names change first, so names never point at two places for
+	// long: a relay takes over the service names, or gives them back.
 	o.syncServiceAliases(ctx, clusterName, namespace)
+	relayErr := o.syncServiceRelay(ctx, clusterName, svcRec)
 	o.refreshServiceEndpoints(ctx, clusterName)
+	if relayErr != nil {
+		return relayErr
+	}
 
 	msg := fmt.Sprintf("Service %q applied (no backing pod yet)", svc.Name)
-	if rec, err := o.store.GetService(ctx, clusterName, namespace, svc.Name); err == nil && rec.ClusterIP != "" {
+	pods, _ := o.store.ListPods(ctx, clusterName, namespace)
+	if rec, err := o.store.GetService(ctx, clusterName, namespace, svc.Name); err == nil && rec.ClusterIP != "" &&
+		network.SelectServicePod(rec, pods) != nil {
 		msg = fmt.Sprintf("Service %q applied, endpoint %s", svc.Name, rec.ClusterIP)
 	}
 	o.emitEvent(ctx, clusterName, namespace, "Service", svc.Name, "Normal", "Applied", msg)
-
-	for _, p := range svc.Spec.Ports {
-		if p.TargetPort != 0 && p.Port != p.TargetPort {
-			o.emitEvent(ctx, clusterName, namespace, "Service", svc.Name, "Warning", "PortRemapUnsupported",
-				fmt.Sprintf("port %d differs from targetPort %d; in-cluster clients must connect to %s:%d", p.Port, p.TargetPort, svc.Name, p.TargetPort))
-		}
-	}
 	return nil
 }
 
@@ -540,6 +544,9 @@ func (o *Orchestrator) ListServices(ctx context.Context, clusterName, namespace 
 }
 
 func (o *Orchestrator) DeleteService(ctx context.Context, clusterName, namespace, name string) error {
+	if err := o.removeServiceRelay(ctx, clusterName, namespace, name); err != nil {
+		return err
+	}
 	if err := o.store.DeleteService(ctx, clusterName, namespace, name); err != nil {
 		return fmt.Errorf("deleting service record: %w", err)
 	}

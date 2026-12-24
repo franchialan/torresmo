@@ -157,9 +157,9 @@ func waitAddonReady(ctx context.Context, store storage.Store, clusterName, name 
 	_ = json.Unmarshal([]byte(svc.Ports), &ports)
 	var targets []network.Endpoint
 	for _, p := range ports {
-		port := p.TargetPort
+		port := p.Port // clients connect to the service port, even when it is remapped
 		if port == 0 {
-			port = p.Port
+			port = p.TargetPort
 		}
 		targets = append(targets, network.Endpoint{Host: svc.Name + "." + svc.Namespace, Port: port})
 	}

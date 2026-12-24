@@ -184,3 +184,46 @@ func TestNetworkEndpoints(t *testing.T) {
 		t.Errorf("ListVolumes by label = %v, %v; want [%s]", vols, err, vol)
 	}
 }
+
+// TestEntrypointOverride runs the relay's pattern: an image whose entrypoint
+// is a binary, started with a shell instead.
+func TestEntrypointOverride(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	c, err := New(ctx)
+	if err != nil {
+		t.Skipf("no Docker daemon: %v", err)
+	}
+	const img = "alpine:3.19"
+	if ok, _ := c.ImageExists(ctx, img); !ok {
+		if err := c.PullImage(ctx, img); err != nil {
+			t.Skipf("cannot pull %s: %v", img, err)
+		}
+	}
+	id, err := c.CreateContainer(ctx, &runtime.ContainerConfig{
+		Name: fmt.Sprintf("torresmo-test-entrypoint-%d", time.Now().UnixNano()), Image: img,
+		Entrypoint: []string{"sh", "-c"}, Command: []string{"exit 7"},
+		Labels: map[string]string{"torresmo.dev/test": "entrypoint"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.RemoveContainer(context.Background(), id, true) })
+	if err := c.StartContainer(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		info, err := c.InspectContainer(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.State == "exited" {
+			if info.ExitCode != 7 {
+				t.Errorf("exit code = %d, want 7 from the overridden entrypoint", info.ExitCode)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("container did not exit")
+}
