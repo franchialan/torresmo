@@ -40,17 +40,17 @@ func (h *hostForwarder) pod(ctx context.Context, namespace, podName string, port
 	return h.fw.Start(ctx, h.cluster, localPort, ep)
 }
 
-// service forwards 127.0.0.1:localPort to targetPort of a pod backing the service.
-func (h *hostForwarder) service(ctx context.Context, svc *storage.ServiceRecord, targetPort, localPort int) (*network.ActiveForward, error) {
+// service forwards 127.0.0.1:localPort to a port of a service, as in-cluster
+// clients reach it: connections are spread over its pods.
+func (h *hostForwarder) service(ctx context.Context, svc *storage.ServiceRecord, port, localPort int) (*network.ActiveForward, error) {
 	pods, err := h.store.ListPods(ctx, h.cluster, svc.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("listing pods for service %q: %w", svc.Name, err)
 	}
-	pod := network.SelectServicePod(svc, pods)
-	if pod == nil {
+	if network.SelectServicePod(svc, pods) == nil {
 		return nil, fmt.Errorf("service %q has no backing pod", svc.Name)
 	}
-	ep, err := network.PodEndpoint(pod, targetPort)
+	ep, err := network.ServiceEndpoint(svc, port)
 	if err != nil {
 		return nil, err
 	}

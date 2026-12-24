@@ -11,28 +11,21 @@ import (
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
 
-func TestPodEndpoint_UsesPodIP(t *testing.T) {
-	pod := &storage.PodRecord{Name: "web", PodIP: "10.244.0.9", Labels: `{"app":"web"}`}
-	ep, err := PodEndpoint(pod, 80)
-	if err != nil {
-		t.Fatal(err)
+func TestEndpointsUseNames(t *testing.T) {
+	pod := &storage.PodRecord{Name: "web-1", Namespace: "cache", PodIP: "10.244.0.9"}
+	if ep, err := PodEndpoint(pod, 80); err != nil || ep.String() != "web-1.cache:80" {
+		t.Errorf("pod endpoint = %v, %v; want web-1.cache:80", ep, err)
 	}
-	if ep.String() != "10.244.0.9:80" {
-		t.Errorf("endpoint = %s, want 10.244.0.9:80", ep)
+	svc := &storage.ServiceRecord{Name: "web", Namespace: "cache"}
+	if ep, err := ServiceEndpoint(svc, 8080); err != nil || ep.String() != "web.cache:8080" {
+		t.Errorf("service endpoint = %v, %v; want web.cache:8080", ep, err)
 	}
-}
-
-func TestPodEndpoint_PodWithoutIPFails(t *testing.T) {
-	pod := &storage.PodRecord{Name: "web", Phase: "Pending", Labels: `{}`}
-	if _, err := PodEndpoint(pod, 80); err == nil {
-		t.Fatal("expected error for pod without IP")
-	}
-}
-
-func TestPodEndpoint_RejectsOutOfRangePort(t *testing.T) {
 	for _, p := range []int{0, -1, 65536} {
-		if _, err := PodEndpoint(&storage.PodRecord{Name: "web", PodIP: "10.244.0.9"}, p); err == nil {
-			t.Errorf("port %d: expected error", p)
+		if _, err := PodEndpoint(pod, p); err == nil {
+			t.Errorf("pod port %d: expected error", p)
+		}
+		if _, err := ServiceEndpoint(svc, p); err == nil {
+			t.Errorf("service port %d: expected error", p)
 		}
 	}
 }

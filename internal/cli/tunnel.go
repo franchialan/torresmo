@@ -154,9 +154,9 @@ func runAutoTunnel(ctx context.Context, clusterName string) error {
 		}
 
 		for _, p := range ports {
-			fwd, err := hf.service(ctx, svc, p.TargetPort, 0)
+			fwd, err := hf.service(ctx, svc, p.Port, 0)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "warning: failed to reach port %d of service %q: %v\n", p.TargetPort, svc.Name, err)
+				fmt.Fprintf(os.Stderr, "warning: failed to reach port %d of service %q: %v\n", p.Port, svc.Name, err)
 				continue
 			}
 			forwards = append(forwards, fwd)
