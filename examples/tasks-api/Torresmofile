@@ -1,0 +1,42 @@
+# Pipeline for tasks-api: ./torresmo.sh pipeline
+# (torresmo pipeline run --cluster tasks-api).
+#
+# Each target runs in a fresh container. Targets with addons run on the
+# environment's network and reach the services by name; the addons are
+# already installed by ./torresmo.sh up.
+version = "1"
+
+base "go" {
+  image   = "golang:1.26-alpine"
+  workdir = "/src"
+}
+
+target "unit" {
+  from = "go"
+  copy {
+    src  = "."
+    dest = "/src"
+  }
+  run "go vet ./... && go test ./..." {}
+}
+
+target "integration" {
+  from       = "go"
+  depends_on = ["unit"]
+  addons     = ["postgres", "redis", "localstack", "vault"]
+  copy {
+    src  = "."
+    dest = "/src"
+  }
+  env {
+    DATABASE_URL          = "postgres://tasks:tasks@postgres.default:5432/tasks?sslmode=disable"
+    REDIS_ADDR            = "redis.default:6379"
+    AWS_ENDPOINT_URL      = "http://localstack.default:4566"
+    AWS_REGION            = "us-east-1"
+    AWS_ACCESS_KEY_ID     = "test"
+    AWS_SECRET_ACCESS_KEY = "test"
+    VAULT_ADDR            = "http://vault.default:8200"
+    VAULT_TOKEN           = "root"
+  }
+  run "go test -tags=integration -count=1 ./..." {}
+}

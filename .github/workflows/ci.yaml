@@ -51,6 +51,9 @@ jobs:
       - name: Shellcheck
         run: shellcheck torresmo.sh
 
+      - name: Image builds
+        run: docker build -t tasks-api:ci .
+
   lint:
     runs-on: ubuntu-latest
     steps:

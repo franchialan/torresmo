@@ -1,0 +1,39 @@
+# CI for tasks-api, run locally with act: ./torresmo.sh workflow
+# (torresmo workflow run ci.yml --cluster tasks-api).
+#
+# With --cluster, the job containers join the environment's network, so the
+# integration job reaches the services by name, exactly as the deployed API
+# does (k8s/tasks-api.yaml). GitHub does not run workflows outside the
+# repository's root .github/workflows, so this file only runs through act.
+name: tasks-api
+
+on: [push, pull_request]
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test ./...
+
+  integration:
+    needs: unit
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://tasks:tasks@postgres.default:5432/tasks?sslmode=disable
+      REDIS_ADDR: redis.default:6379
+      AWS_ENDPOINT_URL: http://localstack.default:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      VAULT_ADDR: http://vault.default:8200
+      VAULT_TOKEN: root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -tags=integration -count=1 -v ./...
