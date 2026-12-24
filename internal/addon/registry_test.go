@@ -244,3 +244,59 @@ func TestRegistryList(t *testing.T) {
 		t.Errorf("List returned %v, want aaa and bbb", addons)
 	}
 }
+
+func TestRegistryListReflectsThePod(t *testing.T) {
+	rt := runtime.NewMockRuntime()
+	store, err := sqlite.New(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	now := time.Now().Unix()
+	_ = store.SaveCluster(ctx, &storage.ClusterRecord{Name: "test", Runtime: "mock", Profile: "standard", Phase: "Running", NodeCount: 1, ReadyNodes: 1, PodCIDR: "10.244.0.0/16", CreatedAt: now, UpdatedAt: now})
+	_ = store.SaveNode(ctx, &storage.NodeRecord{Name: "test-worker-1", ClusterName: "test", Role: "worker", ContainerID: "mock-0", Phase: "Running", CreatedAt: now, UpdatedAt: now})
+	orch := orchestrator.New(rt, store)
+	reg := NewRegistry(orch, store)
+	reg.Register(newFakeAddon("cache", orch, store))
+
+	if err := reg.Install(ctx, "cache", InstallOptions{ClusterName: "test", Namespace: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listPhase(t, reg, "cache"); got != "Running" {
+		t.Fatalf("phase = %q, want Running", got)
+	}
+
+	pod, _ := store.GetPod(ctx, "test", "default", "cache-0")
+	rt.SetExited(pod.ContainerID, 1)
+	if got := listPhase(t, reg, "cache"); got != "Failed" {
+		t.Errorf("phase = %q, want Failed once its container exited (it stayed Running)", got)
+	}
+
+	_ = store.DeletePod(ctx, "test", "default", "cache-0")
+	if got := listPhase(t, reg, "cache"); got != "Missing" {
+		t.Errorf("phase = %q, want Missing when the pod is gone", got)
+	}
+
+	if err := reg.Install(ctx, "cache", InstallOptions{ClusterName: "test", Namespace: "default"}); err != nil {
+		t.Fatalf("reinstalling a missing addon: %v", err)
+	}
+	if got := listPhase(t, reg, "cache"); got != "Running" {
+		t.Errorf("phase after reinstall = %q, want Running", got)
+	}
+}
+
+func listPhase(t *testing.T, reg *Registry, name string) string {
+	t.Helper()
+	recs, err := reg.List(context.Background(), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if r.Name == name {
+			return r.Phase
+		}
+	}
+	t.Fatalf("addon %q not listed", name)
+	return ""
+}

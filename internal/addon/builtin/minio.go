@@ -99,9 +99,7 @@ func (m *MinIO) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (m *MinIO) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = m.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "minio")
-	_ = m.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "minio-0")
-	return nil
+	return m.RemovePodAndService(ctx, opts, "minio", "minio-0")
 }
 
 func (m *MinIO) Status(ctx context.Context, clusterName, namespace string) (string, error) {

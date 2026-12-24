@@ -97,9 +97,7 @@ func (g *Grafana) Install(ctx context.Context, opts addon.InstallOptions) error 
 }
 
 func (g *Grafana) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = g.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "grafana")
-	_ = g.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "grafana-0")
-	return nil
+	return g.RemovePodAndService(ctx, opts, "grafana", "grafana-0")
 }
 
 func (g *Grafana) Status(ctx context.Context, clusterName, namespace string) (string, error) {

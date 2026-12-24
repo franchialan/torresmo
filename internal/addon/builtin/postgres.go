@@ -101,9 +101,7 @@ func (p *Postgres) Install(ctx context.Context, opts addon.InstallOptions) error
 }
 
 func (p *Postgres) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = p.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "postgres")
-	_ = p.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "postgres-0")
-	return nil
+	return p.RemovePodAndService(ctx, opts, "postgres", "postgres-0")
 }
 
 func (p *Postgres) Status(ctx context.Context, clusterName, namespace string) (string, error) {

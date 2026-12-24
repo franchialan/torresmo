@@ -90,9 +90,7 @@ func (j *Jaeger) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (j *Jaeger) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = j.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "jaeger")
-	_ = j.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "jaeger-0")
-	return nil
+	return j.RemovePodAndService(ctx, opts, "jaeger", "jaeger-0")
 }
 
 func (j *Jaeger) Status(ctx context.Context, clusterName, namespace string) (string, error) {

@@ -56,9 +56,7 @@ func (a *ManifestAddon) Install(ctx context.Context, opts addon.InstallOptions) 
 }
 
 func (a *ManifestAddon) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = a.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, a.manifest.Metadata.Name)
-	_ = a.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, a.manifest.Metadata.Name+"-0")
-	return nil
+	return a.RemovePodAndService(ctx, opts, a.manifest.Metadata.Name, a.manifest.Metadata.Name+"-0")
 }
 
 func (a *ManifestAddon) Status(ctx context.Context, clusterName, namespace string) (string, error) {

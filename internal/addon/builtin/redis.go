@@ -89,9 +89,7 @@ func (r *Redis) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (r *Redis) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = r.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "redis")
-	_ = r.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "redis-0")
-	return nil
+	return r.RemovePodAndService(ctx, opts, "redis", "redis-0")
 }
 
 func (r *Redis) Status(ctx context.Context, clusterName, namespace string) (string, error) {

@@ -91,9 +91,7 @@ func (k *Kafka) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (k *Kafka) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = k.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "kafka")
-	_ = k.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "kafka-0")
-	return nil
+	return k.RemovePodAndService(ctx, opts, "kafka", "kafka-0")
 }
 
 func (k *Kafka) Status(ctx context.Context, clusterName, namespace string) (string, error) {
