@@ -46,7 +46,7 @@ func (m *Manager) DeleteClusterNetwork(ctx context.Context, clusterName string) 
 
 // ConnectContainer connects a container to the cluster network.
 func (m *Manager) ConnectContainer(ctx context.Context, clusterName, containerID string) error {
-	return m.runtime.ConnectNetwork(ctx, NetworkName(clusterName), containerID)
+	return m.runtime.ConnectNetwork(ctx, NetworkName(clusterName), containerID, runtime.EndpointOptions{})
 }
 
 // AllocateServiceIP generates a deterministic cluster IP for a service.
