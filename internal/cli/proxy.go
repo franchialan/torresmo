@@ -120,6 +120,7 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 	}()
 
 	type autoServicePort struct {
+		Name       string `json:"name"`
 		Port       int    `json:"port"`
 		TargetPort int    `json:"targetPort"`
 		Protocol   string `json:"protocol"`
@@ -135,6 +136,7 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 			}
 		}
 
+		var forwarded []envPort
 		for _, p := range ports {
 			pf, err := hf.service(ctx, svc, p.TargetPort, p.Port)
 			if err != nil {
@@ -142,13 +144,15 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 				continue
 			}
 			active = append(active, pf)
+			forwarded = append(forwarded, envPort{Name: p.Name, TargetPort: p.TargetPort, LocalPort: pf.LocalPort})
 
-			if envMode {
-				envKey := strings.ToUpper(strings.ReplaceAll(svc.Name, "-", "_"))
-				fmt.Printf("%s_HOST=127.0.0.1\n", envKey)
-				fmt.Printf("%s_PORT=%d\n", envKey, pf.LocalPort)
-			} else {
+			if !envMode {
 				fmt.Printf("Forwarding localhost:%d → service/%s:%d\n", pf.LocalPort, svc.Name, p.TargetPort)
+			}
+		}
+		if envMode {
+			for _, line := range serviceEnvLines(svc.Name, forwarded) {
+				fmt.Println(line)
 			}
 		}
 	}
@@ -169,6 +173,59 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 		fmt.Println("\nStopping all port-forwards...")
 	}
 	return nil
+}
+
+type envPort struct {
+	Name       string
+	TargetPort int
+	LocalPort  int
+}
+
+// serviceEnvLines renders the KEY=value lines for a forwarded service.
+// <SVC>_PORT is always the first port; services with several ports also get
+// one key per port, named after the port (<SVC>_<NAME>_PORT) or its number
+// (<SVC>_PORT_<n>), so no key is ever emitted twice.
+func serviceEnvLines(service string, ports []envPort) []string {
+	if len(ports) == 0 {
+		return nil
+	}
+	key := envKey(service)
+	lines := []string{
+		key + "_HOST=127.0.0.1",
+		fmt.Sprintf("%s_PORT=%d", key, ports[0].LocalPort),
+	}
+	if len(ports) == 1 {
+		return lines
+	}
+	seen := map[string]bool{key + "_PORT": true}
+	for _, p := range ports {
+		k := fmt.Sprintf("%s_PORT_%d", key, p.TargetPort)
+		if p.Name != "" {
+			k = key + "_" + envKey(p.Name) + "_PORT"
+		}
+		if seen[k] {
+			k = fmt.Sprintf("%s_PORT_%d", key, p.TargetPort)
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		lines = append(lines, fmt.Sprintf("%s=%d", k, p.LocalPort))
+	}
+	return lines
+}
+
+// envKey turns a name into an environment variable fragment (e.g. my-api → MY_API).
+func envKey(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(name) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }
 
 func init() {

@@ -222,9 +222,12 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 	duration := time.Since(start)
 
 	detail, err := r.runtime.InspectContainer(ctx, containerID)
-	status := "success"
-	if err != nil || (detail != nil && detail.State != "exited") {
-		status = "unknown"
+	status := "unknown"
+	if err == nil && detail != nil && detail.State == "exited" {
+		status = "success"
+		if detail.ExitCode != 0 {
+			status = "failed"
+		}
 	}
 
 	result := RunResult{

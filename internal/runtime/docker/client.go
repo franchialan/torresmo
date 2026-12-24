@@ -213,6 +213,9 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (*runtime.Cont
 			Labels: info.Config.Labels,
 		},
 	}
+	if info.State != nil {
+		detail.ExitCode = info.State.ExitCode
+	}
 
 	// Map network settings.
 	if info.NetworkSettings != nil {
@@ -254,7 +257,7 @@ func (c *Client) ExecInContainer(ctx context.Context, id string, cmd []string, o
 		Tty:          opts.TTY,
 	}
 
-	if opts.Interactive {
+	if opts.Interactive || opts.Stdin != nil {
 		execCfg.AttachStdin = true
 	}
 
@@ -303,8 +306,24 @@ func (c *Client) ExecInContainer(ctx context.Context, id string, cmd []string, o
 	// Non-interactive mode: read all output.
 	defer attachResp.Close()
 
+	if opts.Stdin != nil {
+		go func() {
+			_, _ = io.Copy(attachResp.Conn, opts.Stdin)
+			_ = attachResp.CloseWrite()
+		}()
+	}
+
+	// Callers that pass writers get the output streamed there; otherwise it is
+	// collected in ExecResult.Output. Stderr falls back to Stdout.
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, attachResp.Reader); err != nil {
+	stdout, stderr := io.Writer(&buf), io.Writer(&buf)
+	if opts.Stdout != nil {
+		stdout, stderr = opts.Stdout, opts.Stdout
+	}
+	if opts.Stderr != nil {
+		stderr = opts.Stderr
+	}
+	if err := runtime.CopyStream(stdout, stderr, attachResp.Reader, opts.TTY); err != nil {
 		return nil, fmt.Errorf("docker: failed to read exec output: %w", err)
 	}
 
@@ -339,7 +358,8 @@ func (c *Client) ContainerLogs(ctx context.Context, id string, opts runtime.LogO
 		return nil, fmt.Errorf("docker: failed to get logs for container %q: %w", id, err)
 	}
 
-	return reader, nil
+	// Containers are created without a TTY, so the stream is multiplexed.
+	return runtime.DemuxLogs(reader), nil
 }
 
 // CreateNetwork creates a Docker network and returns its ID.
