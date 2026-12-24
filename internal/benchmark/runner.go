@@ -1,8 +1,10 @@
 package benchmark
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -77,11 +79,12 @@ func BenchmarkRedis(ctx context.Context, opts Options) (*Result, error) {
 
 			conn, err := net.DialTimeout("tcp", opts.Target, 5*time.Second)
 			if err != nil {
+				totalOps.Add(1)
+				failedOps.Add(1)
 				return
 			}
 			defer func() { _ = conn.Close() }()
-
-			buf := make([]byte, 256)
+			reader := bufio.NewReader(conn)
 
 			for time.Now().Before(deadline) {
 				select {
@@ -101,9 +104,13 @@ func BenchmarkRedis(ctx context.Context, opts Options) (*Result, error) {
 				}
 
 				_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-				_, err = conn.Read(buf)
+				line, err := reader.ReadString('\n')
 				if err != nil {
 					failedOps.Add(1)
+					return // the connection is unusable after a read error
+				}
+				if !strings.HasPrefix(line, "+PONG") {
+					failedOps.Add(1) // e.g. -NOAUTH or -LOADING
 					continue
 				}
 
@@ -130,8 +137,15 @@ func BenchmarkRedis(ctx context.Context, opts Options) (*Result, error) {
 	return result, nil
 }
 
-// BenchmarkPostgres runs a simple Postgres benchmark using raw TCP.
-// Since we don't add a postgres driver dependency, it measures connection throughput.
+// pgSSLRequest is the Postgres SSLRequest message: length 8, code 80877103.
+var pgSSLRequest = []byte{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f}
+
+// BenchmarkPostgres measures how fast Postgres accepts new connections.
+// Each operation opens a connection and performs the protocol's SSLRequest
+// handshake, which a real server answers with one byte ('S' or 'N'). That
+// keeps the benchmark driver-free while making sure Postgres itself answers:
+// a port that merely accepts TCP connections (such as a proxy whose backend
+// is down) counts as a failure.
 func BenchmarkPostgres(ctx context.Context, opts Options) (*Result, error) {
 	if opts.Duration == 0 {
 		opts.Duration = 10 * time.Second
@@ -168,12 +182,10 @@ func BenchmarkPostgres(ctx context.Context, opts Options) (*Result, error) {
 				totalOps.Add(1)
 				opStart := time.Now()
 
-				conn, err := net.DialTimeout("tcp", opts.Target, 2*time.Second)
-				if err != nil {
+				if err := postgresHandshake(opts.Target); err != nil {
 					failedOps.Add(1)
 					continue
 				}
-				_ = conn.Close()
 
 				lat := time.Since(opStart)
 				successOps.Add(1)
@@ -192,7 +204,7 @@ func BenchmarkPostgres(ctx context.Context, opts Options) (*Result, error) {
 	result.FailedOps = failedOps.Load()
 	result.OpsPerSec = float64(result.SuccessOps) / result.Duration.Seconds()
 	result.Latencies = calculateLatencies(latencies)
-	result.Details["type"] = "connection"
+	result.Details["type"] = "connection + SSLRequest handshake"
 	result.Details["concurrency"] = fmt.Sprintf("%d", opts.Concurrency)
 
 	return result, nil
@@ -256,9 +268,14 @@ func BenchmarkHTTP(ctx context.Context, opts Options) (*Result, error) {
 					failedOps.Add(1)
 					continue
 				}
+				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
 
-				successOps.Add(1)
+				if resp.StatusCode >= 500 {
+					failedOps.Add(1)
+				} else {
+					successOps.Add(1)
+				}
 
 				// Track status codes
 				statusMu.Lock()
@@ -297,6 +314,39 @@ func BenchmarkHTTP(ctx context.Context, opts Options) (*Result, error) {
 	result.Details["status_codes"] = strings.Join(codes, ", ")
 
 	return result, nil
+}
+
+func postgresHandshake(target string) error {
+	conn, err := net.DialTimeout("tcp", target, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write(pgSSLRequest); err != nil {
+		return err
+	}
+	reply := make([]byte, 1)
+	if _, err := io.ReadFull(conn, reply); err != nil {
+		return fmt.Errorf("no handshake reply: %w", err)
+	}
+	if reply[0] != 'S' && reply[0] != 'N' {
+		return fmt.Errorf("unexpected handshake reply %q", reply[0])
+	}
+	return nil
+}
+
+// Healthy reports whether the benchmark measured anything and its error
+// rate is acceptable.
+func (r *Result) Healthy() bool {
+	return r.SuccessOps > 0 && r.errorRate() <= 5
+}
+
+func (r *Result) errorRate() float64 {
+	if r.TotalOps == 0 {
+		return 0
+	}
+	return float64(r.FailedOps) / float64(r.TotalOps) * 100
 }
 
 func calculateLatencies(latencies []time.Duration) LatencyStats {
@@ -348,15 +398,13 @@ func FormatResult(r *Result) string {
 		}
 	}
 
-	errorRate := float64(0)
-	if r.TotalOps > 0 {
-		errorRate = float64(r.FailedOps) / float64(r.TotalOps) * 100
-	}
-
 	sb.WriteString("\n  Verdict: ")
-	if errorRate > 5 {
-		sb.WriteString(fmt.Sprintf("⚠ %.1f%% error rate\n", errorRate))
-	} else {
+	switch {
+	case r.SuccessOps == 0:
+		sb.WriteString("✗ No successful operations: the service is not answering\n")
+	case r.errorRate() > 5:
+		sb.WriteString(fmt.Sprintf("⚠ %.1f%% error rate\n", r.errorRate()))
+	default:
 		sb.WriteString("✓ Healthy performance\n")
 	}
 

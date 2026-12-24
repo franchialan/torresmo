@@ -52,7 +52,7 @@ var benchmarkRedisCmd = &cobra.Command{
 
 		fmt.Println()
 		fmt.Print(benchmark.FormatResult(result))
-		return nil
+		return benchmarkVerdict(result)
 	},
 }
 
@@ -91,7 +91,7 @@ var benchmarkPostgresCmd = &cobra.Command{
 
 		fmt.Println()
 		fmt.Print(benchmark.FormatResult(result))
-		return nil
+		return benchmarkVerdict(result)
 	},
 }
 
@@ -137,8 +137,17 @@ var benchmarkHTTPCmd = &cobra.Command{
 
 		fmt.Println()
 		fmt.Print(benchmark.FormatResult(result))
-		return nil
+		return benchmarkVerdict(result)
 	},
+}
+
+// benchmarkVerdict makes the command fail when nothing was measured or the
+// error rate is too high, so scripts and CI notice.
+func benchmarkVerdict(r *benchmark.Result) error {
+	if r.Healthy() {
+		return nil
+	}
+	return fmt.Errorf("benchmark unhealthy: %d of %d operations failed", r.FailedOps, r.TotalOps)
 }
 
 // benchmarkTarget exposes a pod port on the host loopback interface so the
