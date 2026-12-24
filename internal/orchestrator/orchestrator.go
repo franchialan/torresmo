@@ -110,13 +110,17 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 		return fmt.Errorf("ensuring namespace: %w", err)
 	}
 
-	node, err := o.scheduler.PickNode(ctx, clusterName)
-	if err != nil {
-		return fmt.Errorf("scheduling pod: %w", err)
-	}
-
 	if len(pod.Spec.Containers) == 0 {
 		return fmt.Errorf("pod %q must have at least one container", pod.Name)
+	}
+
+	var ports []int
+	for _, p := range pod.Spec.Containers[0].Ports {
+		ports = append(ports, p.ContainerPort)
+	}
+	node, err := o.scheduler.PickNode(ctx, clusterName, ports)
+	if err != nil {
+		return fmt.Errorf("scheduling pod: %w", err)
 	}
 
 	if o.isDinDNode(ctx, node.ContainerID) {
@@ -152,7 +156,8 @@ func (o *Orchestrator) createPodInNode(ctx context.Context, clusterName string, 
 	container := pod.Spec.Containers[0]
 
 	// Build docker run command to execute inside the node
-	args := []string{"docker", "run", "-d", "--name", pod.Name}
+	innerName := dindContainerName(namespace, pod.Name)
+	args := []string{"docker", "run", "-d", "--name", innerName}
 
 	// Add env vars
 	for _, e := range container.Env {
@@ -217,6 +222,7 @@ func (o *Orchestrator) createPodInNode(ctx context.Context, clusterName string, 
 		podLabels[k] = v
 	}
 	podLabels["torresmo.dev/dind"] = "true"
+	podLabels[labelInnerName] = innerName
 	podLabels["torresmo.dev/dind-node"] = node.ContainerID
 
 	cmdJSON, _ := json.Marshal(container.Command)
@@ -417,9 +423,9 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 // deletePodInNode stops and removes a pod container inside a DinD node.
 func (o *Orchestrator) deletePodInNode(ctx context.Context, pod *storage.PodRecord, nodeContainerID string) {
 	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID,
-		[]string{"docker", "stop", pod.Name}, runtime.ExecOptions{})
+		[]string{"docker", "stop", nodeContainerName(pod)}, runtime.ExecOptions{})
 	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID,
-		[]string{"docker", "rm", "-f", pod.Name}, runtime.ExecOptions{})
+		[]string{"docker", "rm", "-f", nodeContainerName(pod)}, runtime.ExecOptions{})
 }
 
 // IsDinDPod returns true if the pod runs inside a DinD node, along with the node's container ID.
@@ -445,7 +451,7 @@ func (o *Orchestrator) ExecInPod(ctx context.Context, pod *storage.PodRecord, cm
 		if opts.TTY {
 			dockerCmd = append(dockerCmd, "-t")
 		}
-		dockerCmd = append(dockerCmd, pod.Name)
+		dockerCmd = append(dockerCmd, nodeContainerName(pod))
 		dockerCmd = append(dockerCmd, cmd...)
 		return o.runtime.ExecInContainer(ctx, nodeContainerID, dockerCmd, opts)
 	}
@@ -467,7 +473,7 @@ func (o *Orchestrator) LogsFromPod(ctx context.Context, pod *storage.PodRecord, 
 		if logOpts.Timestamps {
 			dockerCmd = append(dockerCmd, "--timestamps")
 		}
-		dockerCmd = append(dockerCmd, pod.Name)
+		dockerCmd = append(dockerCmd, nodeContainerName(pod))
 
 		if logOpts.Follow {
 			// For follow mode, stream via pipe
@@ -959,6 +965,27 @@ func mergeLabels(base, extra map[string]string) map[string]string {
 		merged[k] = v
 	}
 	return merged
+}
+
+// labelInnerName records the container name a pod uses inside its node.
+const labelInnerName = "torresmo.dev/inner-name"
+
+// dindContainerName is the name of a pod's container inside its node. Pods in
+// different namespaces may share a name, so the namespace is part of it; "_"
+// cannot appear in namespace or pod names, which keeps it unambiguous.
+func dindContainerName(namespace, name string) string {
+	return namespace + "_" + name
+}
+
+// nodeContainerName returns the container name of a DinD pod inside its node.
+// Pods created before names were namespaced have no label and use their name.
+func nodeContainerName(pod *storage.PodRecord) string {
+	var labels map[string]string
+	_ = json.Unmarshal([]byte(pod.Labels), &labels)
+	if n := labels[labelInnerName]; n != "" {
+		return n
+	}
+	return pod.Name
 }
 
 // containerArgv returns the arguments passed to the image entrypoint: the

@@ -10,14 +10,17 @@ import (
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
 
+// labeledPod builds a pod labelled app=<app>. Only redis pods publish a port,
+// as clients do in real clusters; two pods cannot publish the same port on one node.
 func labeledPod(name, namespace, app string) *v1.Pod {
+	var ports []v1.PortSpec
+	if app == "redis" {
+		ports = []v1.PortSpec{{ContainerPort: 6379, Protocol: "tcp"}}
+	}
 	return &v1.Pod{
 		TypeMeta:   v1.TypeMeta{APIVersion: "torresmo.io/v1", Kind: "Pod"},
 		ObjectMeta: v1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{"app": app}},
-		Spec: v1.PodSpec{Containers: []v1.ContainerSpec{{
-			Name: name, Image: "alpine:3.19",
-			Ports: []v1.PortSpec{{ContainerPort: 6379, Protocol: "tcp"}},
-		}}},
+		Spec: v1.PodSpec{Containers: []v1.ContainerSpec{{Name: name, Image: "alpine:3.19", Ports: ports}}},
 	}
 }
 
