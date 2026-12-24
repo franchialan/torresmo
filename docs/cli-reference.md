@@ -490,15 +490,19 @@ torresmo proxy --auto [--cluster <name>] [--env]
 | Flag | Description |
 |------|-------------|
 | `--auto` | Auto-discover and forward all service ports |
-| `--env` | Write forwarded ports to a `.env` file |
+| `--env` | With `--auto`, print forwarded endpoints as `KEY=value` lines (e.g. `REDIS_HOST`, `REDIS_PORT`) |
 
 ```bash
 # Forward a specific port
 torresmo proxy redis-0 6379:6379
 
-# Auto-forward all services and write .env file
-torresmo proxy --auto --env
+# Auto-forward all services and save the endpoints to a .env file
+torresmo proxy --auto --env > .env
 ```
+
+**How it works:** the host cannot reach container IPs on every platform (for example Docker Desktop on macOS), so each forward runs a small relay container (`alpine/socat`, pulled on first use) attached to the cluster network. Ports are published on `127.0.0.1` only, so nothing is exposed to your local network. Relays are removed on Ctrl+C, and any left behind by an interrupted session are removed by `torresmo delete cluster`.
+
+Only ports declared on the pod (`ports:` in the manifest, or the addon's ports) can be forwarded. `tunnel` and `benchmark` use the same mechanism.
 
 ### `torresmo tunnel`
 

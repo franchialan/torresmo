@@ -72,7 +72,7 @@ func (c *Client) CreateContainer(ctx context.Context, config *runtime.ContainerC
 		}
 		exposedPorts[containerPort] = struct{}{}
 		portBindings[containerPort] = []nat.PortBinding{
-			{HostPort: strconv.Itoa(p.HostPort)},
+			{HostIP: p.HostIP, HostPort: strconv.Itoa(p.HostPort)},
 		}
 	}
 

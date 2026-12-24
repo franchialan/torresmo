@@ -52,6 +52,9 @@ type ContainerConfig struct {
 }
 
 type PortMapping struct {
+	// HostIP restricts the host interface the port is published on (e.g. "127.0.0.1").
+	// Empty means all interfaces.
+	HostIP        string
 	HostPort      int
 	ContainerPort int
 	Protocol      string

@@ -168,6 +168,7 @@ func (m *Manager) Stop(localPort int) error {
 	m.mu.Unlock()
 
 	t.cancel()
+	_ = t.listener.Close() // unblocks Accept so serve can exit
 	<-t.done
 	return nil
 }
@@ -178,6 +179,7 @@ func (m *Manager) StopAll() {
 	defer m.mu.Unlock()
 	for port, t := range m.tunnels {
 		t.cancel()
+		_ = t.listener.Close()
 		<-t.done
 		delete(m.tunnels, port)
 	}
