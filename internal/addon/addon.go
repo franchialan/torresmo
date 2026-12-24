@@ -70,7 +70,7 @@ func (b *BaseAddon) Store() storage.Store {
 // any other failure is returned and the addon stays installed.
 func (b *BaseAddon) RemovePodAndService(ctx context.Context, opts UninstallOptions, service, pod string) error {
 	var errs []error
-	if err := b.orch.DeleteService(ctx, opts.ClusterName, opts.Namespace, service); err != nil {
+	if err := b.orch.DeleteService(ctx, opts.ClusterName, opts.Namespace, service); err != nil && !errors.Is(err, orchestrator.ErrNotFound) {
 		errs = append(errs, err)
 	}
 	if err := b.orch.DeletePod(ctx, opts.ClusterName, opts.Namespace, pod); err != nil && !errors.Is(err, orchestrator.ErrNotFound) {
