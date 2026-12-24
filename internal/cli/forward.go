@@ -33,7 +33,7 @@ func (h *hostForwarder) pod(ctx context.Context, namespace, podName string, port
 	if err != nil {
 		return nil, fmt.Errorf("failed to find pod %q: %w", podName, err)
 	}
-	ep, err := network.PodEndpoint(ctx, h.store, pod, port)
+	ep, err := network.PodEndpoint(pod, port)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (h *hostForwarder) service(ctx context.Context, svc *storage.ServiceRecord,
 	if pod == nil {
 		return nil, fmt.Errorf("service %q has no backing pod", svc.Name)
 	}
-	ep, err := network.PodEndpoint(ctx, h.store, pod, targetPort)
+	ep, err := network.PodEndpoint(pod, targetPort)
 	if err != nil {
 		return nil, err
 	}

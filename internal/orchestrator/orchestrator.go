@@ -26,17 +26,12 @@ var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Orchestrator manages pods, deployments, services and namespaces within a cluster.
 type Orchestrator struct {
-	runtime   runtime.ContainerRuntime
-	store     storage.Store
-	scheduler *Scheduler
+	runtime runtime.ContainerRuntime
+	store   storage.Store
 }
 
 func New(rt runtime.ContainerRuntime, store storage.Store) *Orchestrator {
-	return &Orchestrator{
-		runtime:   rt,
-		store:     store,
-		scheduler: NewScheduler(store),
-	}
+	return &Orchestrator{runtime: rt, store: store}
 }
 
 // --- Namespace methods ---
@@ -82,6 +77,9 @@ func (o *Orchestrator) DeleteNamespace(ctx context.Context, clusterName, name st
 	if len(pods) > 0 {
 		return fmt.Errorf("cannot delete namespace %q: %d pods still exist", name, len(pods))
 	}
+	if err := o.removeNamespaceNetwork(ctx, clusterName, name); err != nil {
+		return err
+	}
 
 	if err := o.store.DeleteNamespace(ctx, clusterName, name); err != nil {
 		return fmt.Errorf("deleting namespace: %w", err)
@@ -101,6 +99,9 @@ func (o *Orchestrator) ensureNamespace(ctx context.Context, clusterName, namespa
 
 // --- Pod methods ---
 
+// CreatePod runs a pod as a container on the host runtime, attached to the
+// cluster's environment network and to its namespace's network, with the
+// names of the services selecting it as network aliases.
 func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v1.Pod) error {
 	namespace := pod.Namespace
 	if namespace == "" {
@@ -114,223 +115,58 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 	if len(pod.Spec.Containers) == 0 {
 		return fmt.Errorf("pod %q must have at least one container", pod.Name)
 	}
+	container := pod.Spec.Containers[0]
 
-	var ports []int
-	for _, p := range pod.Spec.Containers[0].Ports {
-		ports = append(ports, p.ContainerPort)
-	}
-	node, err := o.scheduler.PickNode(ctx, clusterName, ports)
-	if err != nil {
-		return fmt.Errorf("scheduling pod: %w", err)
-	}
-
-	if o.isDinDNode(ctx, node.ContainerID) {
-		err = o.createPodInNode(ctx, clusterName, pod, node)
-	} else {
-		// Fallback: create pod as sibling container
-		err = o.createPodDirect(ctx, clusterName, pod, node)
-	}
+	nsNet, err := o.ensureNamespaceNetwork(ctx, clusterName, namespace)
 	if err != nil {
 		return err
 	}
+	envNet := network.NetworkName(clusterName)
 
-	o.syncServiceDNS(ctx, clusterName)
-	return nil
-}
-
-// isDinDNode checks if a node container has Docker running inside it.
-func (o *Orchestrator) isDinDNode(ctx context.Context, containerID string) bool {
-	result, err := o.runtime.ExecInContainer(ctx, containerID, []string{"docker", "info"}, runtime.ExecOptions{})
-	if err != nil {
-		return false
-	}
-	return result != nil && result.ExitCode == 0
-}
-
-// createPodInNode creates a pod container INSIDE a DinD node via docker exec.
-func (o *Orchestrator) createPodInNode(ctx context.Context, clusterName string, pod *v1.Pod, node *storage.NodeRecord) error {
-	namespace := pod.Namespace
-	if namespace == "" {
-		namespace = "default"
-	}
-
-	container := pod.Spec.Containers[0]
-
-	// Build docker run command to execute inside the node
-	innerName := dindContainerName(namespace, pod.Name)
-	args := []string{"docker", "run", "-d", "--name", innerName}
-
-	// Add env vars
-	for _, e := range container.Env {
-		args = append(args, "-e", e.Name+"="+e.Value)
-	}
-
-	// Add port mappings
-	for _, p := range container.Ports {
-		proto := p.Protocol
-		if proto == "" {
-			proto = "tcp"
-		}
-		args = append(args, "-p", fmt.Sprintf("%d:%d/%s", p.ContainerPort, p.ContainerPort, proto))
-	}
-
-	// Add labels
-	args = append(args, "--label", "torresmo.dev/managed=true")
-	args = append(args, "--label", "torresmo.dev/cluster="+clusterName)
-	args = append(args, "--label", "torresmo.dev/namespace="+namespace)
-	args = append(args, "--label", "torresmo.dev/pod="+pod.Name)
-
-	// Image and command
-	args = append(args, container.Image)
-	args = append(args, containerArgv(container)...)
-
-	// Pull image inside the node first
-	pullResult, _ := o.runtime.ExecInContainer(ctx, node.ContainerID,
-		[]string{"docker", "pull", container.Image}, runtime.ExecOptions{})
-	if pullResult != nil && pullResult.ExitCode != 0 {
-		return fmt.Errorf("failed to pull image %q inside node: exit code %d", container.Image, pullResult.ExitCode)
-	}
-
-	// Run the container inside the node
-	result, err := o.runtime.ExecInContainer(ctx, node.ContainerID, args, runtime.ExecOptions{})
-	if err != nil {
-		return fmt.Errorf("creating pod %q inside node %q: %w", pod.Name, node.Name, err)
-	}
-	if result != nil && result.ExitCode != 0 {
-		return fmt.Errorf("creating pod %q inside node %q: exit code %d, output: %s", pod.Name, node.Name, result.ExitCode, result.Output)
-	}
-
-	// Get the container ID from the output (docker run -d prints the container ID)
-	innerContainerID := ""
-	if result != nil {
-		innerContainerID = strings.TrimSpace(stripDockerHeader(result.Output))
-	}
-
-	// Get the pod IP from inside the node
-	podIP := ""
-	if innerContainerID != "" {
-		ipResult, _ := o.runtime.ExecInContainer(ctx, node.ContainerID,
-			[]string{"docker", "inspect", "--format", "{{.NetworkSettings.IPAddress}}", innerContainerID},
-			runtime.ExecOptions{})
-		if ipResult != nil {
-			podIP = strings.TrimSpace(stripDockerHeader(ipResult.Output))
-		}
-	}
-
-	// Store DinD metadata in the labels
-	podLabels := make(map[string]string)
-	for k, v := range pod.Labels {
-		podLabels[k] = v
-	}
-	podLabels["torresmo.dev/dind"] = "true"
-	podLabels[labelInnerName] = innerName
-	podLabels["torresmo.dev/dind-node"] = node.ContainerID
-
-	cmdJSON, _ := json.Marshal(container.Command)
-	labelsJSON, _ := json.Marshal(podLabels)
-	envJSON, _ := json.Marshal(container.Env)
-	portsJSON, _ := json.Marshal(container.Ports)
-
-	now := time.Now().Unix()
-	podRec := &storage.PodRecord{
-		Name:        pod.Name,
-		ClusterName: clusterName,
-		Namespace:   namespace,
-		ContainerID: innerContainerID,
-		Image:       container.Image,
-		Command:     string(cmdJSON),
-		Phase:       "Running",
-		Node:        node.Name,
-		PodIP:       podIP,
-		Restarts:    0,
-		Labels:      string(labelsJSON),
-		Env:         string(envJSON),
-		Ports:       string(portsJSON),
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	if err := o.store.SavePod(ctx, podRec); err != nil {
-		return fmt.Errorf("saving pod record: %w", err)
-	}
-
-	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Scheduled", fmt.Sprintf("Pod scheduled on node %s (DinD)", node.Name))
-	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Started", "Pod started inside node")
-	return nil
-}
-
-// createPodDirect creates a pod as a sibling container on the host runtime.
-func (o *Orchestrator) createPodDirect(ctx context.Context, clusterName string, pod *v1.Pod, node *storage.NodeRecord) error {
-	namespace := pod.Namespace
-	if namespace == "" {
-		namespace = "default"
-	}
-
-	container := pod.Spec.Containers[0]
-
-	containerName := fmt.Sprintf("torresmo-%s-%s-%s", clusterName, namespace, pod.Name)
-
-	var envVars []string
-	for _, e := range container.Env {
-		envVars = append(envVars, e.Name+"="+e.Value)
-	}
-
-	var portMappings []runtime.PortMapping
-	for _, p := range container.Ports {
-		proto := p.Protocol
-		if proto == "" {
-			proto = "tcp"
-		}
-		portMappings = append(portMappings, runtime.PortMapping{
-			ContainerPort: p.ContainerPort,
-			Protocol:      proto,
-		})
-	}
-
-	labels := map[string]string{
-		"torresmo.dev/managed":   "true",
-		"torresmo.dev/cluster":   clusterName,
-		"torresmo.dev/namespace": namespace,
-		"torresmo.dev/pod":       pod.Name,
-	}
-	for k, v := range pod.Labels {
-		labels[k] = v
-	}
-
-	networkName := "torresmo-" + clusterName
-
-	// Ensure the container image is available locally.
 	if exists, _ := o.runtime.ImageExists(ctx, container.Image); !exists {
 		if err := o.runtime.PullImage(ctx, container.Image); err != nil {
 			return fmt.Errorf("pulling image %q for pod %q: %w", container.Image, pod.Name, err)
 		}
 	}
 
+	var envVars []string
+	for _, e := range container.Env {
+		envVars = append(envVars, e.Name+"="+e.Value)
+	}
+
+	// User labels first, so they cannot override the ones Torresmo relies on.
+	labels := make(map[string]string, len(pod.Labels)+4)
+	for k, v := range pod.Labels {
+		labels[k] = v
+	}
+	labels["torresmo.dev/managed"] = "true"
+	labels["torresmo.dev/cluster"] = clusterName
+	labels["torresmo.dev/namespace"] = namespace
+	labels["torresmo.dev/pod"] = pod.Name
+
+	// Ports are not published on the host: `torresmo proxy` reaches pods
+	// through the environment network.
 	cID, err := o.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
-		Name:     containerName,
-		Image:    container.Image,
-		Command:  containerArgv(container),
-		Env:      envVars,
-		Labels:   labels,
-		Ports:    portMappings,
-		Networks: []string{networkName},
+		Name:      network.PodContainerName(clusterName, namespace, pod.Name),
+		Image:     container.Image,
+		Command:   containerArgv(container),
+		Env:       envVars,
+		Labels:    labels,
+		Networks:  []string{envNet, nsNet},
+		Endpoints: o.podEndpoints(ctx, clusterName, namespace, pod.Name, pod.Labels),
 	})
 	if err != nil {
 		return fmt.Errorf("creating container for pod %q: %w", pod.Name, err)
 	}
 
 	if err := o.runtime.StartContainer(ctx, cID); err != nil {
+		_ = o.runtime.RemoveContainer(context.Background(), cID, true)
 		return fmt.Errorf("starting container for pod %q: %w", pod.Name, err)
 	}
 
 	var podIP string
-	detail, err := o.runtime.InspectContainer(ctx, cID)
-	if err == nil {
-		podIP = detail.NetworkSettings.IPAddress
-		if podIP == "" {
-			if ep, ok := detail.NetworkSettings.Networks[networkName]; ok {
-				podIP = ep.IPAddress
-			}
-		}
+	if detail, err := o.runtime.InspectContainer(ctx, cID); err == nil {
+		podIP = detail.NetworkSettings.Networks[envNet].IPAddress
 	}
 
 	cmdJSON, _ := json.Marshal(container.Command)
@@ -347,9 +183,8 @@ func (o *Orchestrator) createPodDirect(ctx context.Context, clusterName string, 
 		Image:       container.Image,
 		Command:     string(cmdJSON),
 		Phase:       "Running",
-		Node:        node.Name,
+		Node:        LocalNode,
 		PodIP:       podIP,
-		Restarts:    0,
 		Labels:      string(labelsJSON),
 		Env:         string(envJSON),
 		Ports:       string(portsJSON),
@@ -357,11 +192,12 @@ func (o *Orchestrator) createPodDirect(ctx context.Context, clusterName string, 
 		UpdatedAt:   now,
 	}
 	if err := o.store.SavePod(ctx, podRec); err != nil {
+		_ = o.runtime.RemoveContainer(context.Background(), cID, true)
 		return fmt.Errorf("saving pod record: %w", err)
 	}
 
-	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Scheduled", fmt.Sprintf("Pod scheduled on node %s", node.Name))
-	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Started", "Pod started")
+	o.refreshServiceEndpoints(ctx, clusterName)
+	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Started", fmt.Sprintf("Pod started with IP %s", podIP))
 	return nil
 }
 
@@ -404,18 +240,7 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 		return fmt.Errorf("pod %q: %w (%v)", name, ErrNotFound, err)
 	}
 
-	// Check if this pod lives inside a DinD node
-	var podLabels map[string]string
-	_ = json.Unmarshal([]byte(pod.Labels), &podLabels)
-
-	if podLabels["torresmo.dev/dind"] == "true" {
-		nodeContainerID := podLabels["torresmo.dev/dind-node"]
-		if nodeContainerID != "" {
-			if err := o.deletePodInNode(ctx, pod, nodeContainerID); err != nil {
-				return fmt.Errorf("removing pod %q: %w", name, err)
-			}
-		}
-	} else if pod.ContainerID != "" {
+	if pod.ContainerID != "" {
 		_ = o.runtime.StopContainer(ctx, pod.ContainerID, 10)
 		if err := o.runtime.RemoveContainer(ctx, pod.ContainerID, true); err != nil && !isNoSuchContainer(err.Error()) {
 			return fmt.Errorf("removing pod %q: %w", name, err)
@@ -426,25 +251,8 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 		return fmt.Errorf("deleting pod record: %w", err)
 	}
 
-	o.syncServiceDNS(ctx, clusterName)
+	o.refreshServiceEndpoints(ctx, clusterName)
 	o.emitEvent(ctx, clusterName, namespace, "Pod", name, "Normal", "Deleted", fmt.Sprintf("Pod %q deleted", name))
-	return nil
-}
-
-// deletePodInNode stops and removes a pod container inside a DinD node.
-func (o *Orchestrator) deletePodInNode(ctx context.Context, pod *storage.PodRecord, nodeContainerID string) error {
-	name := nodeContainerName(pod)
-	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "stop", name}, runtime.ExecOptions{})
-	res, err := o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "rm", "-f", "-v", name}, runtime.ExecOptions{})
-	switch {
-	case err != nil:
-		if isNoSuchContainer(err.Error()) {
-			return nil // the node itself is gone, and the pod with it
-		}
-		return err
-	case res != nil && res.ExitCode != 0 && !isNoSuchContainer(res.Output):
-		return fmt.Errorf("docker rm %s exited with code %d: %s", name, res.ExitCode, strings.TrimSpace(res.Output))
-	}
 	return nil
 }
 
@@ -453,81 +261,13 @@ func isNoSuchContainer(msg string) bool {
 	return strings.Contains(msg, "no such container") || strings.Contains(msg, "not found")
 }
 
-// IsDinDPod returns true if the pod runs inside a DinD node, along with the node's container ID.
-func (o *Orchestrator) IsDinDPod(pod *storage.PodRecord) (bool, string) {
-	var podLabels map[string]string
-	_ = json.Unmarshal([]byte(pod.Labels), &podLabels)
-	if podLabels["torresmo.dev/dind"] == "true" {
-		return true, podLabels["torresmo.dev/dind-node"]
-	}
-	return false, ""
-}
-
-// ExecInPod executes a command in a pod, routing through the DinD node if needed.
+// ExecInPod executes a command in a pod's container.
 func (o *Orchestrator) ExecInPod(ctx context.Context, pod *storage.PodRecord, cmd []string, opts runtime.ExecOptions) (*runtime.ExecResult, error) {
-	isDinD, nodeContainerID := o.IsDinDPod(pod)
-	if isDinD && nodeContainerID != "" {
-		// Route through the node: docker exec [-i] [-t] <podName> <cmd...>.
-		// The inner exec needs -i/-t too, or stdin and the TTY stop at the node.
-		dockerCmd := []string{"docker", "exec"}
-		if opts.Interactive || opts.Stdin != nil {
-			dockerCmd = append(dockerCmd, "-i")
-		}
-		if opts.TTY {
-			dockerCmd = append(dockerCmd, "-t")
-		}
-		dockerCmd = append(dockerCmd, nodeContainerName(pod))
-		dockerCmd = append(dockerCmd, cmd...)
-		return o.runtime.ExecInContainer(ctx, nodeContainerID, dockerCmd, opts)
-	}
 	return o.runtime.ExecInContainer(ctx, pod.ContainerID, cmd, opts)
 }
 
-// LogsFromPod retrieves logs from a pod, routing through the DinD node if needed.
+// LogsFromPod returns the logs of a pod's container.
 func (o *Orchestrator) LogsFromPod(ctx context.Context, pod *storage.PodRecord, logOpts runtime.LogOptions) (io.ReadCloser, error) {
-	isDinD, nodeContainerID := o.IsDinDPod(pod)
-	if isDinD && nodeContainerID != "" {
-		// Route through the node: docker logs <podName>
-		dockerCmd := []string{"docker", "logs"}
-		if logOpts.Follow {
-			dockerCmd = append(dockerCmd, "-f")
-		}
-		if logOpts.Tail != "" {
-			dockerCmd = append(dockerCmd, "--tail", logOpts.Tail)
-		}
-		if logOpts.Timestamps {
-			dockerCmd = append(dockerCmd, "--timestamps")
-		}
-		dockerCmd = append(dockerCmd, nodeContainerName(pod))
-
-		if logOpts.Follow {
-			// For follow mode, stream via pipe
-			pr, pw := io.Pipe()
-			go func() {
-				_, err := o.runtime.ExecInContainer(ctx, nodeContainerID, dockerCmd, runtime.ExecOptions{
-					Stdout: pw,
-					Stderr: pw,
-				})
-				if err != nil {
-					_ = pw.CloseWithError(err)
-				} else {
-					_ = pw.Close()
-				}
-			}()
-			return pr, nil
-		}
-
-		// For non-follow, capture output and return as reader
-		result, err := o.runtime.ExecInContainer(ctx, nodeContainerID, dockerCmd, runtime.ExecOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("failed to get logs from DinD node: %w", err)
-		}
-		output := ""
-		if result != nil {
-			output = stripDockerHeader(result.Output)
-		}
-		return io.NopCloser(strings.NewReader(output)), nil
-	}
 	return o.runtime.ContainerLogs(ctx, pod.ContainerID, logOpts)
 }
 
@@ -777,7 +517,8 @@ func (o *Orchestrator) ApplyService(ctx context.Context, clusterName string, svc
 		return fmt.Errorf("saving service: %w", err)
 	}
 
-	o.syncServiceDNS(ctx, clusterName)
+	o.syncServiceAliases(ctx, clusterName, namespace)
+	o.refreshServiceEndpoints(ctx, clusterName)
 
 	msg := fmt.Sprintf("Service %q applied (no backing pod yet)", svc.Name)
 	if rec, err := o.store.GetService(ctx, clusterName, namespace, svc.Name); err == nil && rec.ClusterIP != "" {
@@ -803,58 +544,9 @@ func (o *Orchestrator) DeleteService(ctx context.Context, clusterName, namespace
 		return fmt.Errorf("deleting service record: %w", err)
 	}
 
-	o.syncServiceDNS(ctx, clusterName)
+	o.syncServiceAliases(ctx, clusterName, namespace)
 	o.emitEvent(ctx, clusterName, namespace, "Service", name, "Normal", "Deleted", fmt.Sprintf("Service %q deleted", name))
 	return nil
-}
-
-// --- Service discovery ---
-
-// syncServiceDNS points every service at its backing pod and rewrites the
-// managed /etc/hosts section of every running pod accordingly.
-//
-// A service resolves to the address serving its pod's declared ports (see
-// network.PodHost) and is recorded as the service's ClusterIP. Services with
-// no backing pod get no entry. It is best effort: pods whose image cannot run
-// the update (e.g. no shell) are skipped, and errors never fail the caller.
-func (o *Orchestrator) syncServiceDNS(ctx context.Context, clusterName string) {
-	services, err := o.store.ListServices(ctx, clusterName, "")
-	if err != nil {
-		return
-	}
-	pods, err := o.store.ListPods(ctx, clusterName, "")
-	if err != nil {
-		return
-	}
-
-	now := time.Now().Unix()
-	var entries []network.DNSEntry
-	for i := range services {
-		svc := &services[i]
-		ip := ""
-		if pod := network.SelectServicePod(svc, pods); pod != nil {
-			if host, err := network.PodHost(ctx, o.store, pod); err == nil {
-				ip = host
-			}
-		}
-		if svc.ClusterIP != ip {
-			svc.ClusterIP = ip
-			svc.UpdatedAt = now
-			_ = o.store.SaveService(ctx, svc)
-		}
-		if ip != "" {
-			entries = append(entries, network.DNSEntry{ServiceName: svc.Name, Namespace: svc.Namespace, ClusterIP: ip})
-		}
-	}
-
-	for i := range pods {
-		pod := &pods[i]
-		if pod.Phase != "Running" || pod.ContainerID == "" {
-			continue
-		}
-		cmd := network.HostsUpdateCommand(network.BuildHostsBlock(entries, pod.Namespace))
-		_, _ = o.ExecInPod(ctx, pod, cmd, runtime.ExecOptions{})
-	}
 }
 
 // --- Event methods ---
@@ -1007,27 +699,6 @@ func mergeLabels(base, extra map[string]string) map[string]string {
 	return merged
 }
 
-// labelInnerName records the container name a pod uses inside its node.
-const labelInnerName = "torresmo.dev/inner-name"
-
-// dindContainerName is the name of a pod's container inside its node. Pods in
-// different namespaces may share a name, so the namespace is part of it; "_"
-// cannot appear in namespace or pod names, which keeps it unambiguous.
-func dindContainerName(namespace, name string) string {
-	return namespace + "_" + name
-}
-
-// nodeContainerName returns the container name of a DinD pod inside its node.
-// Pods created before names were namespaced have no label and use their name.
-func nodeContainerName(pod *storage.PodRecord) string {
-	var labels map[string]string
-	_ = json.Unmarshal([]byte(pod.Labels), &labels)
-	if n := labels[labelInnerName]; n != "" {
-		return n
-	}
-	return pod.Name
-}
-
 // containerArgv returns the arguments passed to the image entrypoint: the
 // container command followed by its args. Command keeps the image entrypoint
 // (it replaces the image CMD), so images with a wrapper entrypoint still work.
@@ -1035,14 +706,6 @@ func containerArgv(c v1.ContainerSpec) []string {
 	argv := make([]string, 0, len(c.Command)+len(c.Args))
 	argv = append(argv, c.Command...)
 	return append(argv, c.Args...)
-}
-
-// stripDockerHeader removes the 8-byte Docker multiplexed stream header if present.
-func stripDockerHeader(s string) string {
-	if len(s) > 8 && (s[0] == 1 || s[0] == 2) {
-		return s[8:]
-	}
-	return s
 }
 
 // isSupportedAPIVersion checks if the apiVersion is one we can handle.

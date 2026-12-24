@@ -5,14 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/spf13/cobra"
+
+	"github.com/torresmo-dev/torresmo/internal/network"
 )
 
 var cleanupCmd = &cobra.Command{
 	Use:   "cleanup",
 	Short: "Remove all Torresmo resources and clean up",
-	Long: `Remove Torresmo-managed containers, networks, and database records.
+	Long: `Remove Torresmo-managed containers, networks, volumes and database records.
 
 By default all resources are cleaned up. Use flags to limit scope.
 
@@ -43,7 +46,7 @@ Examples:
 			return err
 		}
 
-		var containersRemoved, networksRemoved, clustersDeleted int
+		var containersRemoved, networksRemoved, volumesRemoved, clustersDeleted int
 
 		if all || clustersOnly {
 			// List all managed containers.
@@ -71,30 +74,58 @@ Examples:
 				}
 			}
 
-			// Remove networks for each known cluster.
-			clusters, err := mgr.ListClusters(ctx)
-			if err == nil {
-				for _, cl := range clusters {
-					networkName := "torresmo-" + cl.Name
+			// Networks and volumes are found by label, which also catches
+			// those of clusters whose record is gone (e.g. namespace networks).
+			// Environment networks predating labels are found by name.
+			clusters, _ := mgr.ListClusters(ctx)
+			managed := map[string]string{"torresmo.dev/managed": "true"}
+			networks := map[string]bool{}
+			if nets, err := rt.ListNetworks(ctx, managed); err == nil {
+				for _, n := range nets {
+					networks[n.Name] = true
+				}
+			}
+			for _, cl := range clusters {
+				networks[network.NetworkName(cl.Name)] = true
+			}
+			names := make([]string, 0, len(networks))
+			for n := range networks {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			for _, networkName := range names {
+				if dryRun {
+					fmt.Printf("Would remove network: %s\n", networkName)
+					continue
+				}
+				fmt.Printf("  Removing network %s...\n", networkName)
+				if err := rt.RemoveNetwork(ctx, networkName); err != nil {
+					fmt.Printf("  ⚠ Failed to remove network %s: %v\n", networkName, err)
+				} else {
+					networksRemoved++
+				}
+			}
 
+			if vols, err := rt.ListVolumes(ctx, managed); err == nil {
+				for _, v := range vols {
 					if dryRun {
-						fmt.Printf("Would remove network: %s\n", networkName)
-					} else {
-						fmt.Printf("  Removing network %s...\n", networkName)
-						if err := rt.RemoveNetwork(ctx, networkName); err != nil {
-							fmt.Printf("  ⚠ Failed to remove network %s: %v\n", networkName, err)
-						} else {
-							networksRemoved++
-						}
+						fmt.Printf("Would remove volume: %s\n", v.Name)
+						continue
 					}
+					if err := rt.RemoveVolume(ctx, v.Name); err != nil {
+						fmt.Printf("  ⚠ Failed to remove volume %s: %v\n", v.Name, err)
+					} else {
+						volumesRemoved++
+					}
+				}
+			}
 
-					// Delete cluster records from store.
-					if !dryRun {
-						if err := store.DeleteCluster(ctx, cl.Name); err != nil {
-							fmt.Printf("  ⚠ Failed to delete cluster record %q: %v\n", cl.Name, err)
-						} else {
-							clustersDeleted++
-						}
+			if !dryRun {
+				for _, cl := range clusters {
+					if err := store.DeleteCluster(ctx, cl.Name); err != nil {
+						fmt.Printf("  ⚠ Failed to delete cluster record %q: %v\n", cl.Name, err)
+					} else {
+						clustersDeleted++
 					}
 				}
 			}
@@ -139,8 +170,8 @@ Examples:
 		if dryRun {
 			fmt.Println("Dry run complete. No resources were modified.")
 		} else {
-			fmt.Printf("✅ Cleanup complete: removed %d container(s), %d network(s), %d cluster record(s)\n",
-				containersRemoved, networksRemoved, clustersDeleted)
+			fmt.Printf("✅ Cleanup complete: removed %d container(s), %d network(s), %d volume(s), %d cluster record(s)\n",
+				containersRemoved, networksRemoved, volumesRemoved, clustersDeleted)
 		}
 		return nil
 	},
@@ -148,7 +179,7 @@ Examples:
 
 func init() {
 	cleanupCmd.Flags().Bool("all", false, "Remove everything (default when no scope flags)")
-	cleanupCmd.Flags().Bool("clusters", false, "Remove clusters, their containers, and networks")
+	cleanupCmd.Flags().Bool("clusters", false, "Remove clusters, their containers, networks and volumes")
 	cleanupCmd.Flags().Bool("images", false, "List Torresmo-related images (removal not yet implemented)")
 	cleanupCmd.Flags().Bool("dry-run", false, "Show what would be removed without making changes")
 	addCommand(cleanupCmd)

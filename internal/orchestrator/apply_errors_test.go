@@ -83,36 +83,18 @@ metadata: {name: migrate}
 	}
 }
 
-func dindPodRecord(t *testing.T, orch *Orchestrator, rt *runtime.MockRuntime) string {
-	t.Helper()
-	ctx := context.Background()
-	nodeID, _ := rt.CreateContainer(ctx, &runtime.ContainerConfig{Name: "test-worker-1"})
-	node, _ := orch.store.GetNode(ctx, "test", "test-worker-1")
-	node.ContainerID = nodeID
-	_ = orch.store.SaveNode(ctx, node)
-	if err := orch.CreatePod(ctx, "test", testPod("web", "alpine:3.19")); err != nil {
-		t.Fatal(err)
-	}
-	return nodeID
-}
-
-func rmAnswers(nodeID string, res *runtime.ExecResult) func(string, []string) *runtime.ExecResult {
-	return func(id string, cmd []string) *runtime.ExecResult {
-		if id == nodeID && len(cmd) > 1 && cmd[0] == "docker" && cmd[1] == "rm" {
-			return res
-		}
-		return nil
-	}
-}
-
 func TestDeletePodKeepsTheRecordWhenTheContainerCannotBeRemoved(t *testing.T) {
 	orch, rt, store := setupTest(t)
-	nodeID := dindPodRecord(t, orch, rt)
-	rt.OnExec(rmAnswers(nodeID, &runtime.ExecResult{ExitCode: 1, Output: "Error response from daemon: device or resource busy"}))
+	if err := orch.CreatePod(context.Background(), "test", testPod("web", "alpine:3.19")); err != nil {
+		t.Fatal(err)
+	}
+	rt.OnRemoveContainer(func(string) error {
+		return errors.New("Error response from daemon: device or resource busy")
+	})
 
 	err := orch.DeletePod(context.Background(), "test", "default", "web")
 	if err == nil || !strings.Contains(err.Error(), "device or resource busy") {
-		t.Fatalf("err = %v, want the removal failure (it used to be ignored)", err)
+		t.Fatalf("err = %v, want the removal failure", err)
 	}
 	if _, err := store.GetPod(context.Background(), "test", "default", "web"); err != nil {
 		t.Error("the pod record must be kept while its container still exists")
@@ -121,8 +103,12 @@ func TestDeletePodKeepsTheRecordWhenTheContainerCannotBeRemoved(t *testing.T) {
 
 func TestDeletePodTreatsAnAlreadyRemovedContainerAsRemoved(t *testing.T) {
 	orch, rt, store := setupTest(t)
-	nodeID := dindPodRecord(t, orch, rt)
-	rt.OnExec(rmAnswers(nodeID, &runtime.ExecResult{ExitCode: 1, Output: "Error response from daemon: No such container: default_web"}))
+	if err := orch.CreatePod(context.Background(), "test", testPod("web", "alpine:3.19")); err != nil {
+		t.Fatal(err)
+	}
+	rt.OnRemoveContainer(func(id string) error {
+		return errors.New("Error response from daemon: No such container: " + id)
+	})
 
 	if err := orch.DeletePod(context.Background(), "test", "default", "web"); err != nil {
 		t.Fatalf("err = %v, want nil for a container that is already gone", err)

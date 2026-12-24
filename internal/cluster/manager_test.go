@@ -30,12 +30,13 @@ func TestClustersGetDistinctPodCIDRs(t *testing.T) {
 			t.Fatalf("creating %s: %v", name, err)
 		}
 	}
+	// The environment network takes the lower half; namespaces get the rest.
 	a, b := rt.NetworkSubnet("torresmo-one"), rt.NetworkSubnet("torresmo-two")
-	if a != "10.244.0.0/16" || b != "10.245.0.0/16" {
-		t.Errorf("subnets = %s, %s; want 10.244.0.0/16 and 10.245.0.0/16", a, b)
+	if a != "10.244.0.0/17" || b != "10.245.0.0/17" {
+		t.Errorf("subnets = %s, %s; want 10.244.0.0/17 and 10.245.0.0/17", a, b)
 	}
-	if info, _ := m.GetCluster(ctx, "two"); info.PodCIDR != b {
-		t.Errorf("recorded pod CIDR = %s, want %s", info.PodCIDR, b)
+	if info, _ := m.GetCluster(ctx, "two"); info.PodCIDR != "10.245.0.0/16" {
+		t.Errorf("recorded pod CIDR = %s, want 10.245.0.0/16", info.PodCIDR)
 	}
 }
 
@@ -47,7 +48,7 @@ func TestAutoCIDRSkipsRangesUsedOutsideTorresmo(t *testing.T) {
 	if err := m.CreateCluster(ctx, "dev", 1, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := rt.NetworkSubnet("torresmo-dev"); got != "10.245.0.0/16" {
+	if got := rt.NetworkSubnet("torresmo-dev"); got != "10.245.0.0/17" {
 		t.Errorf("subnet = %s, want the next free range", got)
 	}
 }
@@ -107,7 +108,34 @@ func TestDeletedClusterFreesItsRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = m.CreateCluster(ctx, "two", 1, "", "")
-	if got := rt.NetworkSubnet("torresmo-two"); got != "10.244.0.0/16" {
+	if got := rt.NetworkSubnet("torresmo-two"); got != "10.244.0.0/17" {
 		t.Errorf("subnet = %s, want the range freed by the deleted cluster", got)
+	}
+}
+
+func TestDeleteClusterRemovesItsNetworksAndVolumes(t *testing.T) {
+	m, rt := newManager(t)
+	ctx := context.Background()
+	if err := m.CreateCluster(ctx, "dev", 1, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	owned := map[string]string{"torresmo.dev/managed": "true", "torresmo.dev/cluster": "dev"}
+	_, _ = rt.CreateNetwork(ctx, "torresmo-dev--cache", runtime.NetworkOptions{Subnet: "10.244.128.0/24", Labels: owned})
+	_, _ = rt.CreateVolume(ctx, "torresmo-dev_cache_redis-0_data", owned)
+	_, _ = rt.CreateNetwork(ctx, "unrelated", runtime.NetworkOptions{})
+
+	if err := m.DeleteCluster(ctx, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"torresmo-dev", "torresmo-dev--cache"} {
+		if rt.NetworkExists(n) {
+			t.Errorf("network %s left behind", n)
+		}
+	}
+	if rt.VolumeExists("torresmo-dev_cache_redis-0_data") {
+		t.Error("volume left behind")
+	}
+	if !rt.NetworkExists("unrelated") {
+		t.Error("a network of another owner was removed")
 	}
 }

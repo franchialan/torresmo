@@ -22,6 +22,7 @@ type MockRuntime struct {
 	execs      []ExecCall
 	onExec     func(id string, cmd []string) *ExecResult
 	onCreate   func(config *ContainerConfig) error
+	onRemove   func(id string) error
 }
 
 // ExecCall records a command run through ExecInContainer (test helper).
@@ -191,6 +192,11 @@ func (m *MockRuntime) StopContainer(_ context.Context, id string, _ int) error {
 func (m *MockRuntime) RemoveContainer(_ context.Context, id string, _ bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.onRemove != nil {
+		if err := m.onRemove(id); err != nil {
+			return err
+		}
+	}
 	delete(m.containers, id)
 	return nil
 }
@@ -273,7 +279,7 @@ func (m *MockRuntime) ContainerLogs(_ context.Context, _ string, _ LogOptions) (
 	return io.NopCloser(strings.NewReader("mock log output\n")), nil
 }
 
-// CreateNetwork fails like Docker when the subnet is already used by another network.
+// CreateNetwork fails like Docker when the subnet overlaps another network's.
 func (m *MockRuntime) CreateNetwork(_ context.Context, name string, opts NetworkOptions) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -282,7 +288,7 @@ func (m *MockRuntime) CreateNetwork(_ context.Context, name string, opts Network
 	}
 	if opts.Subnet != "" {
 		for _, n := range m.networks {
-			if n.subnet == opts.Subnet {
+			if subnetsOverlap(n.subnet, opts.Subnet) {
 				return "", fmt.Errorf("error response from daemon: invalid pool request: Pool overlaps with other one on this address space")
 			}
 		}
@@ -341,6 +347,16 @@ func (m *MockRuntime) DisconnectNetwork(_ context.Context, network, containerID 
 	}
 	delete(c.Endpoints, network)
 	return nil
+}
+
+// subnetsOverlap reports whether two CIDRs share any address.
+func subnetsOverlap(a, b string) bool {
+	_, x, errA := net.ParseCIDR(a)
+	_, y, errB := net.ParseCIDR(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return x.Contains(y.IP) || y.Contains(x.IP)
 }
 
 func labelsMatch(labels, filters map[string]string) bool {
@@ -485,6 +501,13 @@ func (m *MockRuntime) OnCreateContainer(fn func(config *ContainerConfig) error) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onCreate = fn
+}
+
+// OnRemoveContainer installs a hook that can make RemoveContainer fail (test helper).
+func (m *MockRuntime) OnRemoveContainer(fn func(id string) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onRemove = fn
 }
 
 // OnExec installs a handler that can answer ExecInContainer calls; returning

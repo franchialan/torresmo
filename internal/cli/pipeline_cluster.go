@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/torresmo-dev/torresmo/internal/addon"
 	"github.com/torresmo-dev/torresmo/internal/network"
 	"github.com/torresmo-dev/torresmo/internal/pipeline"
-	"github.com/torresmo-dev/torresmo/internal/runtime"
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
 
@@ -55,7 +53,7 @@ func (p *pipelineCluster) Prepare(ctx context.Context, addons []string) (*pipeli
 	if err != nil {
 		return nil, err
 	}
-	return &pipeline.ClusterEnv{Network: "torresmo-" + p.name, Hosts: serviceHosts(services)}, nil
+	return &pipeline.ClusterEnv{Network: network.NetworkName(p.name), Hosts: serviceHosts(services)}, nil
 }
 
 func (p *pipelineCluster) resolve(ctx context.Context) error {
@@ -141,62 +139,32 @@ func ensureAddons(ctx context.Context, clusterName string, names []string) error
 }
 
 // waitAddonReady waits until every port of the addon's service accepts TCP
-// connections on the node serving it.
+// connections at the service name, as pipeline steps will reach it.
 func waitAddonReady(ctx context.Context, store storage.Store, clusterName, name string) error {
 	svc, err := store.GetService(ctx, clusterName, "default", name)
 	if err != nil {
 		return nil // addons without a service have nothing to wait for
 	}
-	o, err := getOrchestrator()
-	if err != nil {
-		return err
-	}
 	rt, err := getRuntime()
 	if err != nil {
 		return err
 	}
-	pods, err := o.ListPods(ctx, clusterName, "default")
-	if err != nil {
-		return err
-	}
-	pod := network.SelectServicePod(svc, pods)
-	if pod == nil {
-		return fmt.Errorf("addon %q has no running pod", name)
-	}
-	isDinD, nodeID := o.IsDinDPod(pod)
-	if !isDinD || nodeID == "" {
-		return nil // pods on the cluster network have no node-local check
-	}
 
 	var ports []struct {
+		Port       int `json:"port"`
 		TargetPort int `json:"targetPort"`
 	}
 	_ = json.Unmarshal([]byte(svc.Ports), &ports)
-
-	// Probe the container itself: the node's published port is served by a
-	// proxy that accepts connections before the process inside listens.
-	target := pod.PodIP
-	if target == "" {
-		target = "127.0.0.1"
-	}
-
-	deadline := time.Now().Add(addonReadyTimeout)
+	var targets []network.Endpoint
 	for _, p := range ports {
-		for {
-			res, err := rt.ExecInContainer(ctx, nodeID,
-				[]string{"nc", "-z", "-w", "1", target, strconv.Itoa(p.TargetPort)}, runtime.ExecOptions{})
-			if err == nil && res != nil && res.ExitCode == 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("addon %q did not accept connections on port %d within %s", name, p.TargetPort, addonReadyTimeout)
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
-			}
+		port := p.TargetPort
+		if port == 0 {
+			port = p.Port
 		}
+		targets = append(targets, network.Endpoint{Host: svc.Name + "." + svc.Namespace, Port: port})
+	}
+	if err := network.NewProber(rt).WaitTCP(ctx, clusterName, targets, addonReadyTimeout); err != nil {
+		return fmt.Errorf("addon %q is not ready: %w", name, err)
 	}
 	return nil
 }

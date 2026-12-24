@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,17 +11,14 @@ import (
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
 
-// labeledPod builds a pod labelled app=<app>. Only redis pods publish a port,
-// as clients do in real clusters; two pods cannot publish the same port on one node.
+// labeledPod builds a pod labelled app=<app>.
 func labeledPod(name, namespace, app string) *v1.Pod {
-	var ports []v1.PortSpec
-	if app == "redis" {
-		ports = []v1.PortSpec{{ContainerPort: 6379, Protocol: "tcp"}}
-	}
 	return &v1.Pod{
 		TypeMeta:   v1.TypeMeta{APIVersion: "torresmo.io/v1", Kind: "Pod"},
 		ObjectMeta: v1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{"app": app}},
-		Spec: v1.PodSpec{Containers: []v1.ContainerSpec{{Name: name, Image: "alpine:3.19", Ports: ports}}},
+		Spec: v1.PodSpec{Containers: []v1.ContainerSpec{{
+			Name: name, Image: "alpine:3.19", Ports: []v1.PortSpec{{ContainerPort: 6379, Protocol: "tcp"}},
+		}}},
 	}
 }
 
@@ -53,165 +51,189 @@ func mustService(t *testing.T, store storage.Store, namespace, name string) *sto
 	return s
 }
 
-// lastHostsBlock returns the managed /etc/hosts block most recently written into a pod.
-func lastHostsBlock(t *testing.T, rt *runtime.MockRuntime, pod *storage.PodRecord) string {
+// lookup resolves name from inside a pod, as the runtime's DNS would.
+func lookup(t *testing.T, rt *runtime.MockRuntime, store storage.Store, namespace, pod, name string) []string {
 	t.Helper()
-	calls := rt.ExecCalls(pod.ContainerID)
-	for i := len(calls) - 1; i >= 0; i-- {
-		c := calls[i]
-		if len(c) == 6 && c[0] == "sh" && c[1] == "-c" && strings.Contains(c[2], "torresmo services") {
-			return c[4]
-		}
-	}
-	t.Fatalf("no hosts update was written to pod %q", pod.Name)
-	return ""
+	return rt.Resolve(mustPod(t, store, namespace, pod).ContainerID, name)
 }
 
-func TestServiceResolvesToBackingPod(t *testing.T) {
-	orch, rt, store := setupTest(t)
-	ctx := context.Background()
-
-	if err := orch.CreatePod(ctx, "test", labeledPod("redis-0", "default", "redis")); err != nil {
-		t.Fatal(err)
-	}
-	if err := orch.CreatePod(ctx, "test", labeledPod("app-0", "default", "app")); err != nil {
-		t.Fatal(err)
-	}
-	if err := orch.ApplyService(ctx, "test", appService("redis", "default", "redis", 6379, 6379)); err != nil {
-		t.Fatal(err)
-	}
-
-	redis := mustPod(t, store, "default", "redis-0")
-	if got := mustService(t, store, "default", "redis").ClusterIP; got != redis.PodIP {
-		t.Fatalf("service endpoint = %q, want backing pod IP %q", got, redis.PodIP)
-	}
-
-	want := redis.PodIP + "\tredis.default.svc.torresmo.local redis.default.svc redis.default redis\n"
-	if block := lastHostsBlock(t, rt, mustPod(t, store, "default", "app-0")); !strings.Contains(block, want) {
-		t.Errorf("app-0 hosts block = %q, want line %q", block, want)
-	}
-}
-
-func TestServiceWithoutBackingPodHasNoEndpoint(t *testing.T) {
-	orch, rt, store := setupTest(t)
-	ctx := context.Background()
-
-	if err := orch.CreatePod(ctx, "test", labeledPod("app-0", "default", "app")); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"a", "b"} {
-		if err := orch.ApplyService(ctx, "test", appService(name, "default", "nothing-"+name, 80, 80)); err != nil {
+func mustCreate(t *testing.T, orch *Orchestrator, pods ...*v1.Pod) {
+	t.Helper()
+	for _, p := range pods {
+		if err := orch.CreatePod(context.Background(), "test", p); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
 
-	// Regression: services used to get sequential placeholder IPs inside the pod CIDR.
-	for _, name := range []string{"a", "b"} {
-		if got := mustService(t, store, "default", name).ClusterIP; got != "" {
-			t.Errorf("service %q endpoint = %q, want empty", name, got)
-		}
-	}
-	if block := lastHostsBlock(t, rt, mustPod(t, store, "default", "app-0")); block != "" {
-		t.Errorf("hosts block = %q, want empty (no resolvable services)", block)
+func mustApply(t *testing.T, orch *Orchestrator, svc *v1.Service) {
+	t.Helper()
+	if err := orch.ApplyService(context.Background(), "test", svc); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestPodCreatedAfterServiceGetsEntry(t *testing.T) {
-	orch, rt, store := setupTest(t)
-	ctx := context.Background()
+var qualifiedRedis = []string{"redis.default", "redis.default.svc", "redis.default.svc.torresmo.local"}
 
-	if err := orch.ApplyService(ctx, "test", appService("redis", "default", "redis", 6379, 6379)); err != nil {
-		t.Fatal(err)
+// The service is applied after its pod, so the pod is re-attached with the
+// new names; it must keep the IP the service and forwards point at.
+func TestServiceAppliedAfterPodResolvesToIt(t *testing.T) {
+	orch, rt, store := setupTest(t)
+	mustCreate(t, orch, labeledPod("redis-0", "default", "redis"), labeledPod("app-0", "default", "app"))
+	before := mustPod(t, store, "default", "redis-0").PodIP
+	mustApply(t, orch, appService("redis", "default", "redis", 6379, 6379))
+
+	redis := mustPod(t, store, "default", "redis-0")
+	if redis.PodIP != before {
+		t.Fatalf("pod IP changed from %s to %s when its names were updated", before, redis.PodIP)
 	}
-	if err := orch.CreatePod(ctx, "test", labeledPod("redis-0", "default", "redis")); err != nil {
-		t.Fatal(err)
+	info, _ := rt.InspectContainer(context.Background(), redis.ContainerID)
+	if got := info.NetworkSettings.Networks["torresmo-test"].IPAddress; got != before {
+		t.Errorf("container IP on the environment network = %s, want %s", got, before)
 	}
-	if err := orch.CreatePod(ctx, "test", labeledPod("app-0", "default", "app")); err != nil {
-		t.Fatal(err)
+	if got := mustService(t, store, "default", "redis").ClusterIP; got != redis.PodIP {
+		t.Errorf("service endpoint = %q, want backing pod IP %q", got, redis.PodIP)
 	}
+	for _, name := range qualifiedRedis {
+		if got := lookup(t, rt, store, "default", "app-0", name); !slices.Equal(got, []string{redis.PodIP}) {
+			t.Errorf("%s from app-0 = %v, want [%s]", name, got, redis.PodIP)
+		}
+	}
+	if got := lookup(t, rt, store, "default", "app-0", "redis"); len(got) != 1 {
+		t.Errorf("short name redis from the same namespace = %v, want one address", got)
+	}
+}
+
+func TestPodCreatedAfterServiceGetsItsNames(t *testing.T) {
+	orch, rt, store := setupTest(t)
+	mustApply(t, orch, appService("redis", "default", "redis", 6379, 6379))
+	mustCreate(t, orch, labeledPod("redis-0", "default", "redis"), labeledPod("app-0", "default", "app"))
 
 	redis := mustPod(t, store, "default", "redis-0")
 	if got := mustService(t, store, "default", "redis").ClusterIP; got != redis.PodIP {
 		t.Errorf("endpoint after pod creation = %q, want %q", got, redis.PodIP)
 	}
-	if block := lastHostsBlock(t, rt, mustPod(t, store, "default", "app-0")); !strings.Contains(block, " redis.default ") {
-		t.Errorf("pod created after the service did not get its entry: %q", block)
+	if got := lookup(t, rt, store, "default", "app-0", "redis.default"); !slices.Equal(got, []string{redis.PodIP}) {
+		t.Errorf("redis.default = %v, want [%s]", got, redis.PodIP)
+	}
+}
+
+func TestServiceWithoutBackingPodHasNoEndpoint(t *testing.T) {
+	orch, rt, store := setupTest(t)
+	mustCreate(t, orch, labeledPod("app-0", "default", "app"))
+	for _, name := range []string{"a", "b"} {
+		mustApply(t, orch, appService(name, "default", "nothing-"+name, 80, 80))
+	}
+	for _, name := range []string{"a", "b"} {
+		if got := mustService(t, store, "default", name).ClusterIP; got != "" {
+			t.Errorf("service %q endpoint = %q, want empty", name, got)
+		}
+		if got := lookup(t, rt, store, "default", "app-0", name+".default"); got != nil {
+			t.Errorf("%s.default resolves to %v with no backing pod", name, got)
+		}
 	}
 }
 
 func TestShortServiceNameOnlyInSameNamespace(t *testing.T) {
 	orch, rt, store := setupTest(t)
-	ctx := context.Background()
+	mustCreate(t, orch, labeledPod("redis-0", "default", "redis"), labeledPod("worker-0", "jobs", "worker"))
+	mustApply(t, orch, appService("redis", "default", "redis", 6379, 6379))
 
-	if err := orch.CreatePod(ctx, "test", labeledPod("redis-0", "default", "redis")); err != nil {
-		t.Fatal(err)
+	redisIP := mustPod(t, store, "default", "redis-0").PodIP
+	for _, name := range qualifiedRedis {
+		if got := lookup(t, rt, store, "jobs", "worker-0", name); !slices.Equal(got, []string{redisIP}) {
+			t.Errorf("%s from another namespace = %v, want [%s]", name, got, redisIP)
+		}
 	}
-	if err := orch.CreatePod(ctx, "test", labeledPod("worker-0", "jobs", "worker")); err != nil {
-		t.Fatal(err)
-	}
-	if err := orch.ApplyService(ctx, "test", appService("redis", "default", "redis", 6379, 6379)); err != nil {
-		t.Fatal(err)
-	}
-
-	block := lastHostsBlock(t, rt, mustPod(t, store, "jobs", "worker-0"))
-	if !strings.Contains(block, " redis.default") {
-		t.Errorf("other-namespace pod should resolve redis.default: %q", block)
-	}
-	if strings.Contains(block, " redis\n") {
-		t.Errorf("other-namespace pod must not resolve the short name: %q", block)
+	if got := lookup(t, rt, store, "jobs", "worker-0", "redis"); got != nil {
+		t.Errorf("short name resolved from another namespace: %v", got)
 	}
 }
 
 func TestServiceSelectsOnlyPodsInItsNamespace(t *testing.T) {
-	orch, _, store := setupTest(t)
-	ctx := context.Background()
+	orch, rt, store := setupTest(t)
+	mustCreate(t, orch, labeledPod("redis-0", "other", "redis"), labeledPod("app-0", "default", "app"))
+	mustApply(t, orch, appService("redis", "default", "redis", 6379, 6379))
 
-	if err := orch.CreatePod(ctx, "test", labeledPod("redis-0", "other", "redis")); err != nil {
-		t.Fatal(err)
-	}
-	if err := orch.ApplyService(ctx, "test", appService("redis", "default", "redis", 6379, 6379)); err != nil {
-		t.Fatal(err)
-	}
 	if got := mustService(t, store, "default", "redis").ClusterIP; got != "" {
 		t.Errorf("endpoint = %q, want empty: the only matching pod is in another namespace", got)
+	}
+	if got := lookup(t, rt, store, "default", "app-0", "redis.default"); got != nil {
+		t.Errorf("redis.default resolves to a pod of another namespace: %v", got)
+	}
+}
+
+func TestReplicasShareTheServiceName(t *testing.T) {
+	orch, rt, store := setupTest(t)
+	ctx := context.Background()
+	mustApply(t, orch, appService("web", "default", "web", 80, 80))
+	dep := &v1.Deployment{
+		TypeMeta:   v1.TypeMeta{APIVersion: "torresmo.io/v1", Kind: "Deployment"},
+		ObjectMeta: v1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: v1.DeploymentSpec{
+			Replicas: 3,
+			Template: v1.PodTemplate{
+				ObjectMeta: v1.ObjectMeta{Labels: map[string]string{"app": "web"}},
+				// Same port on every replica: each pod has its own IP.
+				Spec: v1.PodSpec{Containers: []v1.ContainerSpec{{Name: "web", Image: "alpine:3.19", Ports: []v1.PortSpec{{ContainerPort: 80}}}}},
+			},
+		},
+	}
+	if err := orch.ApplyDeployment(ctx, "test", dep); err != nil {
+		t.Fatal(err)
+	}
+	mustCreate(t, orch, labeledPod("client", "default", "client"))
+	if got := lookup(t, rt, store, "default", "client", "web.default"); len(got) != 3 {
+		t.Errorf("web.default = %v, want the 3 replicas", got)
+	}
+}
+
+func TestPodsResolveByName(t *testing.T) {
+	orch, rt, store := setupTest(t)
+	mustCreate(t, orch, labeledPod("db-0", "default", "db"), labeledPod("a", "default", "x"), labeledPod("b", "jobs", "x"))
+	dbIP := mustPod(t, store, "default", "db-0").PodIP
+	if got := lookup(t, rt, store, "jobs", "b", "db-0.default"); !slices.Equal(got, []string{dbIP}) {
+		t.Errorf("db-0.default from another namespace = %v, want [%s]", got, dbIP)
+	}
+	if got := lookup(t, rt, store, "default", "a", "db-0"); len(got) != 1 {
+		t.Errorf("db-0 from the same namespace = %v", got)
+	}
+	if got := lookup(t, rt, store, "jobs", "b", "db-0"); got != nil {
+		t.Errorf("db-0 resolved from another namespace: %v", got)
 	}
 }
 
 func TestDeletingBackingPodClearsEndpoint(t *testing.T) {
 	orch, rt, store := setupTest(t)
-	ctx := context.Background()
+	mustCreate(t, orch, labeledPod("redis-0", "default", "redis"), labeledPod("app-0", "default", "app"))
+	mustApply(t, orch, appService("redis", "default", "redis", 6379, 6379))
 
-	_ = orch.CreatePod(ctx, "test", labeledPod("redis-0", "default", "redis"))
-	_ = orch.CreatePod(ctx, "test", labeledPod("app-0", "default", "app"))
-	if err := orch.ApplyService(ctx, "test", appService("redis", "default", "redis", 6379, 6379)); err != nil {
+	if err := orch.DeletePod(context.Background(), "test", "default", "redis-0"); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := orch.DeletePod(ctx, "test", "default", "redis-0"); err != nil {
-		t.Fatal(err)
-	}
-
 	if got := mustService(t, store, "default", "redis").ClusterIP; got != "" {
 		t.Errorf("endpoint after deleting backing pod = %q, want empty", got)
 	}
-	if block := lastHostsBlock(t, rt, mustPod(t, store, "default", "app-0")); block != "" {
-		t.Errorf("hosts block after deleting backing pod = %q, want empty", block)
+	if got := lookup(t, rt, store, "default", "app-0", "redis.default"); got != nil {
+		t.Errorf("redis.default after deleting its pod = %v", got)
 	}
 }
 
-func TestDeleteServiceRemovesEntry(t *testing.T) {
+func TestDeleteServiceRemovesItsNames(t *testing.T) {
 	orch, rt, store := setupTest(t)
-	ctx := context.Background()
+	mustCreate(t, orch, labeledPod("redis-0", "default", "redis"), labeledPod("app-0", "default", "app"))
+	mustApply(t, orch, appService("redis", "default", "redis", 6379, 6379))
 
-	_ = orch.CreatePod(ctx, "test", labeledPod("redis-0", "default", "redis"))
-	_ = orch.CreatePod(ctx, "test", labeledPod("app-0", "default", "app"))
-	_ = orch.ApplyService(ctx, "test", appService("redis", "default", "redis", 6379, 6379))
-
-	if err := orch.DeleteService(ctx, "test", "default", "redis"); err != nil {
+	if err := orch.DeleteService(context.Background(), "test", "default", "redis"); err != nil {
 		t.Fatal(err)
 	}
-	if block := lastHostsBlock(t, rt, mustPod(t, store, "default", "app-0")); block != "" {
-		t.Errorf("hosts block after deleting service = %q, want empty", block)
+	for _, name := range append([]string{"redis"}, qualifiedRedis...) {
+		if got := lookup(t, rt, store, "default", "app-0", name); got != nil {
+			t.Errorf("%s after deleting the service = %v", name, got)
+		}
+	}
+	if got := lookup(t, rt, store, "default", "app-0", "redis-0.default"); len(got) != 1 {
+		t.Errorf("the pod's own name must survive: %v", got)
 	}
 }
 

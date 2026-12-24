@@ -35,6 +35,15 @@ func setupTest(t *testing.T) (*Orchestrator, *runtime.MockRuntime, storage.Store
 		ContainerID: "mock-0", Phase: "Running", CreatedAt: now, UpdatedAt: now,
 	})
 
+	// The cluster manager creates the environment network with the lower half
+	// of the pod CIDR; namespace networks come from the upper half.
+	if _, err := rt.CreateNetwork(ctx, "torresmo-test", runtime.NetworkOptions{
+		Subnet: "10.244.0.0/17",
+		Labels: map[string]string{"torresmo.dev/managed": "true", "torresmo.dev/cluster": "test"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	orch := New(rt, store)
 	return orch, rt, store
 }
@@ -107,8 +116,8 @@ func TestCreatePod(t *testing.T) {
 	if rec.Image != "alpine:3.19" {
 		t.Errorf("pod image = %q, want alpine:3.19", rec.Image)
 	}
-	if rec.Node != "test-worker-1" {
-		t.Errorf("pod node = %q, want test-worker-1", rec.Node)
+	if rec.Node != LocalNode {
+		t.Errorf("pod node = %q, want %q", rec.Node, LocalNode)
 	}
 }
 
