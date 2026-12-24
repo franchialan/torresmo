@@ -367,6 +367,10 @@ torresmo delete cluster dev
 | `aws-dev` | AWS development stack | LocalStack, Vault, Postgres, Redis |
 | `oss-secrets` | Open-source secrets management | OpenBao, Postgres, Redis |
 
+## Examples
+
+- [tasks-api](examples/tasks-api): a Go API with Postgres, Redis, S3 (LocalStack) and Vault, and a script that checks the prerequisites, starts the environment, runs the API and its integration tests, and cleans up (`./torresmo.sh all`).
+
 ## Documentation
 
 - [Getting Started](docs/getting-started.md)

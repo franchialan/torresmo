@@ -27,6 +27,30 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+  example:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/tasks-api
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/tasks-api/go.mod
+          cache-dependency-path: examples/tasks-api/go.sum
+
+      - name: Vet (with the integration tests)
+        run: go vet ./... && go vet -tags=integration ./...
+
+      - name: Unit tests
+        run: go test ./...
+
+      - name: Shellcheck
+        run: shellcheck torresmo.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:
