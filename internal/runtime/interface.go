@@ -22,13 +22,17 @@ type ContainerRuntime interface {
 
 	CreateNetwork(ctx context.Context, name string, opts NetworkOptions) (string, error)
 	RemoveNetwork(ctx context.Context, name string) error
-	ConnectNetwork(ctx context.Context, networkID, containerID string) error
+	ListNetworks(ctx context.Context, filters map[string]string) ([]Network, error)
+	// ConnectNetwork attaches a container (created or running) to a network.
+	ConnectNetwork(ctx context.Context, network, containerID string, opts EndpointOptions) error
+	DisconnectNetwork(ctx context.Context, network, containerID string) error
 
 	PullImage(ctx context.Context, image string) error
 	ImageExists(ctx context.Context, image string) (bool, error)
 
-	CreateVolume(ctx context.Context, name string) (string, error)
+	CreateVolume(ctx context.Context, name string, labels map[string]string) (string, error)
 	RemoveVolume(ctx context.Context, name string) error
+	ListVolumes(ctx context.Context, filters map[string]string) ([]Volume, error)
 }
 
 type RuntimeInfo struct {
@@ -47,6 +51,8 @@ type ContainerConfig struct {
 	Ports      []PortMapping
 	Volumes    []VolumeMount
 	Networks   []string
+	// Endpoints holds per-network options (aliases, fixed IP), keyed by a name in Networks.
+	Endpoints  map[string]EndpointOptions
 	ExtraHosts []string // "name:ip" entries added to /etc/hosts
 	Privileged bool
 	CPULimit   float64
@@ -64,7 +70,7 @@ type PortMapping struct {
 
 type VolumeMount struct {
 	Source   string
-	Target  string
+	Target   string
 	ReadOnly bool
 }
 
@@ -81,6 +87,7 @@ type ContainerDetail struct {
 	Container
 	// ExitCode is the exit code of the main process; meaningful once State is "exited".
 	ExitCode        int
+	RestartCount    int
 	NetworkSettings NetworkSettings
 	Mounts          []Mount
 }
@@ -93,6 +100,28 @@ type NetworkSettings struct {
 type NetworkEndpoint struct {
 	IPAddress string
 	Gateway   string
+	Aliases   []string
+}
+
+// EndpointOptions configures a container's attachment to a network.
+type EndpointOptions struct {
+	// Aliases are extra DNS names for the container, resolvable only from
+	// containers on the same network.
+	Aliases []string
+	// IP pins the container's IPv4 address; empty lets the runtime pick one.
+	IP string
+}
+
+type Network struct {
+	ID     string
+	Name   string
+	Subnet string
+	Labels map[string]string
+}
+
+type Volume struct {
+	Name   string
+	Labels map[string]string
 }
 
 type Mount struct {

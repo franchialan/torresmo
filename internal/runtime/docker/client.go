@@ -7,13 +7,13 @@ import (
 	"io"
 	"strconv"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
-	"github.com/containerd/errdefs"
 	"github.com/docker/go-connections/nat"
 
 	"github.com/torresmo-dev/torresmo/internal/runtime"
@@ -111,18 +111,27 @@ func (c *Client) CreateContainer(ctx context.Context, config *runtime.ContainerC
 		hostCfg.Memory = config.MemLimit
 	}
 
-	// --- Network config ---
+	// Only the first network is attached at creation: older daemons (and
+	// Podman's compat API) ignore extra endpoints there. The rest are connected
+	// before the container starts.
 	networkCfg := &network.NetworkingConfig{}
 	if len(config.Networks) > 0 {
-		networkCfg.EndpointsConfig = make(map[string]*network.EndpointSettings, len(config.Networks))
-		for _, n := range config.Networks {
-			networkCfg.EndpointsConfig[n] = &network.EndpointSettings{}
+		first := config.Networks[0]
+		networkCfg.EndpointsConfig = map[string]*network.EndpointSettings{
+			first: endpointSettings(config.Endpoints[first]),
 		}
 	}
 
 	resp, err := c.cli.ContainerCreate(ctx, containerCfg, hostCfg, networkCfg, nil, config.Name)
 	if err != nil {
 		return "", fmt.Errorf("docker: failed to create container %q: %w", config.Name, err)
+	}
+
+	for _, n := range config.Networks[min(1, len(config.Networks)):] {
+		if err := c.ConnectNetwork(ctx, n, resp.ID, config.Endpoints[n]); err != nil {
+			_ = c.RemoveContainer(ctx, resp.ID, true)
+			return "", err
+		}
 	}
 
 	return resp.ID, nil
@@ -162,14 +171,9 @@ func (c *Client) RemoveContainer(ctx context.Context, id string, force bool) err
 
 // ListContainers lists containers matching the given label filters.
 func (c *Client) ListContainers(ctx context.Context, labelFilters map[string]string) ([]runtime.Container, error) {
-	args := filters.NewArgs()
-	for k, v := range labelFilters {
-		args.Add("label", k+"="+v)
-	}
-
 	containers, err := c.cli.ContainerList(ctx, container.ListOptions{
 		All:     true,
-		Filters: args,
+		Filters: labelArgs(labelFilters),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("docker: failed to list containers: %w", err)
@@ -223,6 +227,7 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (*runtime.Cont
 	if info.State != nil {
 		detail.ExitCode = info.State.ExitCode
 	}
+	detail.RestartCount = info.RestartCount
 
 	// Map network settings.
 	if info.NetworkSettings != nil {
@@ -238,6 +243,7 @@ func (c *Client) InspectContainer(ctx context.Context, id string) (*runtime.Cont
 				detail.NetworkSettings.Networks[netName] = runtime.NetworkEndpoint{
 					IPAddress: ep.IPAddress,
 					Gateway:   ep.Gateway,
+					Aliases:   ep.Aliases,
 				}
 			}
 		}
@@ -400,12 +406,55 @@ func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
 	return nil
 }
 
-// ConnectNetwork connects a container to a network.
-func (c *Client) ConnectNetwork(ctx context.Context, networkID, containerID string) error {
-	if err := c.cli.NetworkConnect(ctx, networkID, containerID, nil); err != nil {
-		return fmt.Errorf("docker: failed to connect container %q to network %q: %w", containerID, networkID, err)
+// ListNetworks lists networks matching the given label filters.
+func (c *Client) ListNetworks(ctx context.Context, labelFilters map[string]string) ([]runtime.Network, error) {
+	nets, err := c.cli.NetworkList(ctx, network.ListOptions{Filters: labelArgs(labelFilters)})
+	if err != nil {
+		return nil, fmt.Errorf("docker: failed to list networks: %w", err)
+	}
+	result := make([]runtime.Network, 0, len(nets))
+	for _, n := range nets {
+		var subnet string
+		if len(n.IPAM.Config) > 0 {
+			subnet = n.IPAM.Config[0].Subnet
+		}
+		result = append(result, runtime.Network{ID: n.ID, Name: n.Name, Subnet: subnet, Labels: n.Labels})
+	}
+	return result, nil
+}
+
+// ConnectNetwork attaches a container to a network with the given aliases and IP.
+func (c *Client) ConnectNetwork(ctx context.Context, networkName, containerID string, opts runtime.EndpointOptions) error {
+	if err := c.cli.NetworkConnect(ctx, networkName, containerID, endpointSettings(opts)); err != nil {
+		return fmt.Errorf("docker: failed to connect container %q to network %q: %w", containerID, networkName, err)
 	}
 	return nil
+}
+
+// DisconnectNetwork detaches a container from a network.
+func (c *Client) DisconnectNetwork(ctx context.Context, networkName, containerID string) error {
+	if err := c.cli.NetworkDisconnect(ctx, networkName, containerID, true); err != nil {
+		return fmt.Errorf("docker: failed to disconnect container %q from network %q: %w", containerID, networkName, err)
+	}
+	return nil
+}
+
+// endpointSettings converts endpoint options to the API type.
+func endpointSettings(opts runtime.EndpointOptions) *network.EndpointSettings {
+	ep := &network.EndpointSettings{Aliases: opts.Aliases}
+	if opts.IP != "" {
+		ep.IPAMConfig = &network.EndpointIPAMConfig{IPv4Address: opts.IP}
+	}
+	return ep
+}
+
+// labelArgs builds label filters for list calls.
+func labelArgs(labelFilters map[string]string) filters.Args {
+	args := filters.NewArgs()
+	for k, v := range labelFilters {
+		args.Add("label", k+"="+v)
+	}
+	return args
 }
 
 // PullImage pulls a container image.
@@ -437,8 +486,8 @@ func (c *Client) ImageExists(ctx context.Context, img string) (bool, error) {
 }
 
 // CreateVolume creates a named volume and returns its mount path.
-func (c *Client) CreateVolume(ctx context.Context, name string) (string, error) {
-	v, err := c.cli.VolumeCreate(ctx, volume.CreateOptions{Name: name})
+func (c *Client) CreateVolume(ctx context.Context, name string, labels map[string]string) (string, error) {
+	v, err := c.cli.VolumeCreate(ctx, volume.CreateOptions{Name: name, Labels: labels})
 	if err != nil {
 		return "", fmt.Errorf("docker: failed to create volume %q: %w", name, err)
 	}
@@ -451,6 +500,19 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 		return fmt.Errorf("docker: failed to remove volume %q: %w", name, err)
 	}
 	return nil
+}
+
+// ListVolumes lists volumes matching the given label filters.
+func (c *Client) ListVolumes(ctx context.Context, labelFilters map[string]string) ([]runtime.Volume, error) {
+	resp, err := c.cli.VolumeList(ctx, volume.ListOptions{Filters: labelArgs(labelFilters)})
+	if err != nil {
+		return nil, fmt.Errorf("docker: failed to list volumes: %w", err)
+	}
+	result := make([]runtime.Volume, 0, len(resp.Volumes))
+	for _, v := range resp.Volumes {
+		result = append(result, runtime.Volume{Name: v.Name, Labels: v.Labels})
+	}
+	return result, nil
 }
 
 // Compile-time check that Client implements runtime.ContainerRuntime.
