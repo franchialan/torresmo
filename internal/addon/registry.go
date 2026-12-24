@@ -87,10 +87,12 @@ func (r *Registry) Install(ctx context.Context, name string, opts InstallOptions
 		opts.Version = addon.DefaultVersion()
 	}
 
-	if existing, err := r.store.GetAddon(ctx, opts.ClusterName, opts.Namespace, name); err == nil {
-		if existing.Phase == "Running" {
+	if existing, err := r.store.GetAddon(ctx, opts.ClusterName, opts.Namespace, name); err == nil && existing.Phase == "Running" {
+		// Reinstalling is allowed when the recorded pod failed or is gone.
+		if status, err := addon.Status(ctx, opts.ClusterName, opts.Namespace); err != nil || status == "Running" {
 			return fmt.Errorf("addon %q is already installed in namespace %q", name, opts.Namespace)
 		}
+		_ = addon.Uninstall(ctx, UninstallOptions{ClusterName: opts.ClusterName, Namespace: opts.Namespace})
 	}
 
 	configJSON, _ := json.Marshal(opts.Config)
@@ -152,6 +154,28 @@ func (r *Registry) Uninstall(ctx context.Context, name string, opts UninstallOpt
 }
 
 // List returns all installed addons for a cluster.
+//
+// The phase of installed addons is read from their pod, so an addon whose pod
+// failed or disappeared is not reported as Running.
 func (r *Registry) List(ctx context.Context, clusterName string) ([]storage.AddonRecord, error) {
-	return r.store.ListAddons(ctx, clusterName)
+	recs, err := r.store.ListAddons(ctx, clusterName)
+	if err != nil {
+		return nil, err
+	}
+	for i := range recs {
+		rec := &recs[i]
+		a, ok := r.addons[rec.Name]
+		if !ok || rec.Phase != "Running" {
+			continue
+		}
+		status, err := a.Status(ctx, clusterName, rec.Namespace)
+		switch {
+		case err != nil:
+		case status == "Not installed":
+			rec.Phase = "Missing"
+		case status != "":
+			rec.Phase = status
+		}
+	}
+	return recs, nil
 }
