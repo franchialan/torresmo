@@ -47,7 +47,7 @@ agent mode — all without leaving your laptop.`,
 		}
 		query := strings.Join(args, " ")
 
-		ag, err := initAgent()
+		ag, err := initAgent("")
 		if err != nil {
 			return err
 		}
@@ -145,8 +145,12 @@ func initDeps() (*cluster.Manager, storage.Store, error) {
 	return clusterMgr, storeClient, initErr
 }
 
-func initAgent() (*agent.Agent, error) {
+// initAgent connects to the configured Ollama model; model, when set, overrides it.
+func initAgent(model string) (*agent.Agent, error) {
 	cfg := agent.LoadConfig()
+	if model != "" {
+		cfg.Agent.Model = model
+	}
 
 	ollamaClient = agent.NewOllamaClient(cfg.ToOllamaConfig())
 
