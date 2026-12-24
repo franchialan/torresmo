@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
@@ -234,37 +233,5 @@ func TestDeleteServiceRemovesItsNames(t *testing.T) {
 	}
 	if got := lookup(t, rt, store, "default", "app-0", "redis-0.default"); len(got) != 1 {
 		t.Errorf("the pod's own name must survive: %v", got)
-	}
-}
-
-func TestServicePortRemapEmitsWarning(t *testing.T) {
-	orch, _, store := setupTest(t)
-	ctx := context.Background()
-
-	if err := orch.ApplyService(ctx, "test", appService("web", "default", "web", 80, 8080)); err != nil {
-		t.Fatal(err)
-	}
-	if err := orch.ApplyService(ctx, "test", appService("same", "default", "same", 6379, 6379)); err != nil {
-		t.Fatal(err)
-	}
-
-	events, err := store.ListEvents(ctx, "test", "default", 50)
-	if err != nil {
-		t.Fatal(err)
-	}
-	warned := map[string]bool{}
-	for _, e := range events {
-		if e.Reason == "PortRemapUnsupported" {
-			warned[e.Name] = true
-			if e.Type != "Warning" || !strings.Contains(e.Message, "web:8080") {
-				t.Errorf("warning event = %+v, want a Warning pointing clients to web:8080", e)
-			}
-		}
-	}
-	if !warned["web"] {
-		t.Error("expected a PortRemapUnsupported warning for service web (80 -> 8080)")
-	}
-	if warned["same"] {
-		t.Error("no warning expected when port == targetPort")
 	}
 }

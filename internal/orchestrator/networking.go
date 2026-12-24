@@ -80,14 +80,19 @@ func (o *Orchestrator) removeNamespaceNetwork(ctx context.Context, clusterName, 
 
 // podEndpoints returns a pod's attachments: on the environment network it is
 // <pod>.<ns> plus the qualified names of every service selecting it; on its
-// namespace network, the short names.
+// namespace network, the short names. Services served by a relay (see
+// needsRelay) give their pods only the relay's backend name instead.
 func (o *Orchestrator) podEndpoints(ctx context.Context, clusterName, namespace, podName string, labels map[string]string) map[string]runtime.EndpointOptions {
 	env := []string{podName + "." + namespace}
 	short := []string{podName}
 	if services, err := o.store.ListServices(ctx, clusterName, namespace); err == nil {
 		for i := range services {
 			svc := &services[i]
-			if network.ServiceSelects(svc, namespace, labels) {
+			switch {
+			case !network.ServiceSelects(svc, namespace, labels):
+			case needsRelay(svc):
+				env = append(env, network.EndpointsName(svc.Name, namespace))
+			default:
 				env = append(env, network.ServiceNames(svc.Name, namespace)...)
 				short = append(short, svc.Name)
 			}
@@ -160,10 +165,11 @@ func sameAliases(current, want []string, containerID string) bool {
 	return slices.Equal(slices.Compact(got), want)
 }
 
-// refreshServiceEndpoints records, as each service's ClusterIP, the IP of the
-// pod backing it (preferring a running one), or none. In-cluster clients don't
-// use it (they resolve the service name); it is shown by `get services` and
-// used for clients outside the namespace networks, such as pipeline steps.
+// refreshServiceEndpoints records, as each service's ClusterIP, the address
+// serving its names: its relay, or else the pod backing it (preferring a
+// running one), or none. In-cluster clients don't use it (they resolve the
+// service name); it is shown by `get services` and used for clients outside
+// the namespace networks, such as pipeline steps.
 func (o *Orchestrator) refreshServiceEndpoints(ctx context.Context, clusterName string) {
 	services, err := o.store.ListServices(ctx, clusterName, "")
 	if err != nil {
@@ -173,11 +179,17 @@ func (o *Orchestrator) refreshServiceEndpoints(ctx context.Context, clusterName 
 	if err != nil {
 		return
 	}
+	var relays map[string]string
 	now := time.Now().Unix()
 	for i := range services {
 		svc := &services[i]
 		ip := ""
-		if pod := network.SelectServicePod(svc, pods); pod != nil {
+		if needsRelay(svc) {
+			if relays == nil {
+				relays = o.relayIPs(ctx, clusterName)
+			}
+			ip = relays[svc.Namespace+"/"+svc.Name]
+		} else if pod := network.SelectServicePod(svc, pods); pod != nil {
 			ip = pod.PodIP
 		}
 		if svc.ClusterIP != ip {

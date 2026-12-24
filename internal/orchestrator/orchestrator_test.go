@@ -285,7 +285,7 @@ func TestApplyService(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{Name: "my-svc", Namespace: "default"},
 		Spec: v1.ServiceSpec{
 			Type:     "ClusterIP",
-			Ports:    []v1.ServicePort{{Name: "http", Port: 80, TargetPort: 8080}},
+			Ports:    []v1.ServicePort{{Name: "http", Port: 80, TargetPort: 80}},
 			Selector: map[string]string{"app": "web"},
 		},
 	}

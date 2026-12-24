@@ -44,6 +44,7 @@ type RuntimeInfo struct {
 type ContainerConfig struct {
 	Name       string
 	Image      string
+	Entrypoint []string // replaces the image entrypoint; empty keeps it
 	Command    []string
 	WorkingDir string // working directory for the main process and execs; empty = image default
 	Env        []string
