@@ -2,6 +2,7 @@ package addon
 
 import (
 	"context"
+	"errors"
 
 	"github.com/torresmo-dev/torresmo/internal/orchestrator"
 	"github.com/torresmo-dev/torresmo/internal/storage"
@@ -62,4 +63,18 @@ func (b *BaseAddon) Orchestrator() *orchestrator.Orchestrator {
 
 func (b *BaseAddon) Store() storage.Store {
 	return b.store
+}
+
+// RemovePodAndService deletes an addon's service and pod. Resources that are
+// already gone are ignored, so a half-removed addon can still be removed;
+// any other failure is returned and the addon stays installed.
+func (b *BaseAddon) RemovePodAndService(ctx context.Context, opts UninstallOptions, service, pod string) error {
+	var errs []error
+	if err := b.orch.DeleteService(ctx, opts.ClusterName, opts.Namespace, service); err != nil {
+		errs = append(errs, err)
+	}
+	if err := b.orch.DeletePod(ctx, opts.ClusterName, opts.Namespace, pod); err != nil && !errors.Is(err, orchestrator.ErrNotFound) {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }

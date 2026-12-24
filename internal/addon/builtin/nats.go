@@ -86,9 +86,7 @@ func (n *NATS) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (n *NATS) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = n.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "nats")
-	_ = n.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "nats-0")
-	return nil
+	return n.RemovePodAndService(ctx, opts, "nats", "nats-0")
 }
 
 func (n *NATS) Status(ctx context.Context, clusterName, namespace string) (string, error) {

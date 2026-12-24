@@ -392,10 +392,16 @@ func (o *Orchestrator) ListPods(ctx context.Context, clusterName, namespace stri
 	return pods, nil
 }
 
+// ErrNotFound is returned (wrapped) when the requested resource does not exist.
+var ErrNotFound = errors.New("not found")
+
+// DeletePod removes a pod's container and record. If the container cannot be
+// removed the record is kept and an error is returned; a container that is
+// already gone counts as removed.
 func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, name string) error {
 	pod, err := o.store.GetPod(ctx, clusterName, namespace, name)
 	if err != nil {
-		return fmt.Errorf("pod %q not found: %w", name, err)
+		return fmt.Errorf("pod %q: %w (%v)", name, ErrNotFound, err)
 	}
 
 	// Check if this pod lives inside a DinD node
@@ -405,11 +411,15 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 	if podLabels["torresmo.dev/dind"] == "true" {
 		nodeContainerID := podLabels["torresmo.dev/dind-node"]
 		if nodeContainerID != "" {
-			o.deletePodInNode(ctx, pod, nodeContainerID)
+			if err := o.deletePodInNode(ctx, pod, nodeContainerID); err != nil {
+				return fmt.Errorf("removing pod %q: %w", name, err)
+			}
 		}
 	} else if pod.ContainerID != "" {
 		_ = o.runtime.StopContainer(ctx, pod.ContainerID, 10)
-		_ = o.runtime.RemoveContainer(ctx, pod.ContainerID, true)
+		if err := o.runtime.RemoveContainer(ctx, pod.ContainerID, true); err != nil && !isNoSuchContainer(err.Error()) {
+			return fmt.Errorf("removing pod %q: %w", name, err)
+		}
 	}
 
 	if err := o.store.DeletePod(ctx, clusterName, namespace, name); err != nil {
@@ -422,11 +432,25 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 }
 
 // deletePodInNode stops and removes a pod container inside a DinD node.
-func (o *Orchestrator) deletePodInNode(ctx context.Context, pod *storage.PodRecord, nodeContainerID string) {
-	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID,
-		[]string{"docker", "stop", nodeContainerName(pod)}, runtime.ExecOptions{})
-	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID,
-		[]string{"docker", "rm", "-f", nodeContainerName(pod)}, runtime.ExecOptions{})
+func (o *Orchestrator) deletePodInNode(ctx context.Context, pod *storage.PodRecord, nodeContainerID string) error {
+	name := nodeContainerName(pod)
+	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "stop", name}, runtime.ExecOptions{})
+	res, err := o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "rm", "-f", name}, runtime.ExecOptions{})
+	switch {
+	case err != nil:
+		if isNoSuchContainer(err.Error()) {
+			return nil // the node itself is gone, and the pod with it
+		}
+		return err
+	case res != nil && res.ExitCode != 0 && !isNoSuchContainer(res.Output):
+		return fmt.Errorf("docker rm %s exited with code %d: %s", name, res.ExitCode, strings.TrimSpace(res.Output))
+	}
+	return nil
+}
+
+func isNoSuchContainer(msg string) bool {
+	msg = strings.ToLower(msg)
+	return strings.Contains(msg, "no such container") || strings.Contains(msg, "not found")
 }
 
 // IsDinDPod returns true if the pod runs inside a DinD node, along with the node's container ID.

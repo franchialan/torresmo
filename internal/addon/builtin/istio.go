@@ -85,9 +85,7 @@ func (i *Istio) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (i *Istio) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = i.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "istiod")
-	_ = i.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "istiod-0")
-	return nil
+	return i.RemovePodAndService(ctx, opts, "istiod", "istiod-0")
 }
 
 func (i *Istio) Status(ctx context.Context, clusterName, namespace string) (string, error) {

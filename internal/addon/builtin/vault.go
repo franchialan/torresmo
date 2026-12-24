@@ -95,9 +95,7 @@ func (v *Vault) Install(ctx context.Context, opts addon.InstallOptions) error {
 }
 
 func (v *Vault) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = v.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "vault")
-	_ = v.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "vault-0")
-	return nil
+	return v.RemovePodAndService(ctx, opts, "vault", "vault-0")
 }
 
 func (v *Vault) Status(ctx context.Context, clusterName, namespace string) (string, error) {

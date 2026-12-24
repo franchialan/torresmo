@@ -88,9 +88,7 @@ func (p *Prometheus) Install(ctx context.Context, opts addon.InstallOptions) err
 }
 
 func (p *Prometheus) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = p.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "prometheus")
-	_ = p.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "prometheus-0")
-	return nil
+	return p.RemovePodAndService(ctx, opts, "prometheus", "prometheus-0")
 }
 
 func (p *Prometheus) Status(ctx context.Context, clusterName, namespace string) (string, error) {

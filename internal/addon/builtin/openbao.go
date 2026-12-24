@@ -96,9 +96,7 @@ func (o *OpenBao) Install(ctx context.Context, opts addon.InstallOptions) error 
 }
 
 func (o *OpenBao) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = o.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "openbao")
-	_ = o.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "openbao-0")
-	return nil
+	return o.RemovePodAndService(ctx, opts, "openbao", "openbao-0")
 }
 
 func (o *OpenBao) Status(ctx context.Context, clusterName, namespace string) (string, error) {

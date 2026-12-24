@@ -96,9 +96,7 @@ func (l *LocalStack) Install(ctx context.Context, opts addon.InstallOptions) err
 }
 
 func (l *LocalStack) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = l.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "localstack")
-	_ = l.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "localstack-0")
-	return nil
+	return l.RemovePodAndService(ctx, opts, "localstack", "localstack-0")
 }
 
 func (l *LocalStack) Status(ctx context.Context, clusterName, namespace string) (string, error) {

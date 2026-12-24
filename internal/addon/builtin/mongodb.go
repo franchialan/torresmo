@@ -96,9 +96,7 @@ func (m *MongoDB) Install(ctx context.Context, opts addon.InstallOptions) error 
 }
 
 func (m *MongoDB) Uninstall(ctx context.Context, opts addon.UninstallOptions) error {
-	_ = m.Orchestrator().DeleteService(ctx, opts.ClusterName, opts.Namespace, "mongodb")
-	_ = m.Orchestrator().DeletePod(ctx, opts.ClusterName, opts.Namespace, "mongodb-0")
-	return nil
+	return m.RemovePodAndService(ctx, opts, "mongodb", "mongodb-0")
 }
 
 func (m *MongoDB) Status(ctx context.Context, clusterName, namespace string) (string, error) {
