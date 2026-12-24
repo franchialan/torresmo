@@ -234,7 +234,12 @@ func (c *Client) StopContainer(ctx context.Context, id string, timeout int) erro
 
 // RemoveContainer removes a container, optionally with force.
 func (c *Client) RemoveContainer(ctx context.Context, id string, force bool) error {
-	if err := c.cli.ContainerRemove(ctx, id, container.RemoveOptions{Force: force}); err != nil {
+	if err := c.cli.ContainerRemove(ctx, id, container.RemoveOptions{
+		Force: force,
+		// Anonymous volumes belong to the container (a node keeps its pulled
+		// images in one, several GB); named volumes are never removed.
+		RemoveVolumes: true,
+	}); err != nil {
 		return fmt.Errorf("podman: failed to remove container %q: %w", id, err)
 	}
 	return nil
