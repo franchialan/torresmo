@@ -94,8 +94,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.Handle("/", http.FileServer(http.FS(staticFS)))
 
 	server := &http.Server{
-		Addr:    s.addr,
-		Handler: mux,
+		Addr:              s.addr,
+		Handler:           protect(mux, IsLoopbackHost(hostOnly(s.addr))),
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
@@ -110,18 +111,17 @@ func (s *Server) Start(ctx context.Context) error {
 
 // --- JSON helpers ---
 
-func (s *Server) setCORS(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+func (s *Server) setJSON(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, data interface{}) {
-	s.setCORS(w)
+	s.setJSON(w)
 	_ = json.NewEncoder(w).Encode(data)
 }
 
 func (s *Server) writeError(w http.ResponseWriter, status int, msg string) {
-	s.setCORS(w)
+	s.setJSON(w)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
@@ -681,7 +681,6 @@ func (s *Server) handlePipelineLive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	clientCh := make(chan []byte, 100)
 	s.liveMu.Lock()
@@ -811,7 +810,6 @@ func (s *Server) handlePodLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	reader, err := s.orch.LogsFromPod(ctx, pod, runtime.LogOptions{
 		Follow:     true,

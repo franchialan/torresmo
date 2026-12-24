@@ -68,15 +68,26 @@ Services (4)
 The web dashboard provides a rich, interactive browser-based experience.
 
 ```bash
-torresmo dashboard --web [--port <port>] [--cluster <name>]
+torresmo dashboard --web [--port <port>] [--host <address>] [--cluster <name>]
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--port` | `9876` | Port for the web server |
+| `--host` | `127.0.0.1` | Address to listen on |
 | `--cluster` | Current | Target cluster |
 
 This starts a local web server and opens `http://localhost:9876` in your default browser.
+
+### Security
+
+The dashboard can run commands in your pods, so it only accepts requests from your own machine and from the dashboard page itself:
+
+- It listens on `127.0.0.1` by default, so other machines on your network cannot reach it.
+- Requests whose `Host` is not `localhost`/`127.0.0.1` are rejected (protection against DNS rebinding).
+- Requests that change state (such as running a command) must be JSON and, when sent by a browser, come from the dashboard's own origin. Other websites open in your browser cannot trigger them.
+
+Pass `--host 0.0.0.0` only if you really need to reach the dashboard from another machine (for example a VM). Torresmo prints a warning, because anyone who can reach that address can run commands in your pods.
 
 ---
 
