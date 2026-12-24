@@ -176,7 +176,7 @@ func (o *Orchestrator) createPodInNode(ctx context.Context, clusterName string, 
 
 	// Image and command
 	args = append(args, container.Image)
-	args = append(args, container.Command...)
+	args = append(args, containerArgv(container)...)
 
 	// Pull image inside the node first
 	pullResult, _ := o.runtime.ExecInContainer(ctx, node.ContainerID,
@@ -301,7 +301,7 @@ func (o *Orchestrator) createPodDirect(ctx context.Context, clusterName string, 
 	cID, err := o.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
 		Name:     containerName,
 		Image:    container.Image,
-		Command:  container.Command,
+		Command:  containerArgv(container),
 		Env:      envVars,
 		Labels:   labels,
 		Ports:    portMappings,
@@ -358,15 +358,31 @@ func (o *Orchestrator) createPodDirect(ctx context.Context, clusterName string, 
 	return nil
 }
 
+// GetPod returns a pod with its phase refreshed from the container runtime.
 func (o *Orchestrator) GetPod(ctx context.Context, clusterName, namespace, name string) (*storage.PodRecord, error) {
-	return o.store.GetPod(ctx, clusterName, namespace, name)
+	pod, err := o.store.GetPod(ctx, clusterName, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	pods := []storage.PodRecord{*pod}
+	o.refreshPodPhases(ctx, pods)
+	return &pods[0], nil
 }
 
+// ListPods returns pods with their phase refreshed from the container runtime.
 func (o *Orchestrator) ListPods(ctx context.Context, clusterName, namespace string) ([]storage.PodRecord, error) {
+	var pods []storage.PodRecord
+	var err error
 	if namespace == "" {
-		return o.store.ListAllPods(ctx, clusterName)
+		pods, err = o.store.ListAllPods(ctx, clusterName)
+	} else {
+		pods, err = o.store.ListPods(ctx, clusterName, namespace)
 	}
-	return o.store.ListPods(ctx, clusterName, namespace)
+	if err != nil {
+		return nil, err
+	}
+	o.refreshPodPhases(ctx, pods)
+	return pods, nil
 }
 
 func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, name string) error {
@@ -420,8 +436,16 @@ func (o *Orchestrator) IsDinDPod(pod *storage.PodRecord) (bool, string) {
 func (o *Orchestrator) ExecInPod(ctx context.Context, pod *storage.PodRecord, cmd []string, opts runtime.ExecOptions) (*runtime.ExecResult, error) {
 	isDinD, nodeContainerID := o.IsDinDPod(pod)
 	if isDinD && nodeContainerID != "" {
-		// Route through the node: docker exec <podName> <cmd...>
-		dockerCmd := append([]string{"docker", "exec"}, pod.Name)
+		// Route through the node: docker exec [-i] [-t] <podName> <cmd...>.
+		// The inner exec needs -i/-t too, or stdin and the TTY stop at the node.
+		dockerCmd := []string{"docker", "exec"}
+		if opts.Interactive || opts.Stdin != nil {
+			dockerCmd = append(dockerCmd, "-i")
+		}
+		if opts.TTY {
+			dockerCmd = append(dockerCmd, "-t")
+		}
+		dockerCmd = append(dockerCmd, pod.Name)
 		dockerCmd = append(dockerCmd, cmd...)
 		return o.runtime.ExecInContainer(ctx, nodeContainerID, dockerCmd, opts)
 	}
@@ -935,6 +959,15 @@ func mergeLabels(base, extra map[string]string) map[string]string {
 		merged[k] = v
 	}
 	return merged
+}
+
+// containerArgv returns the arguments passed to the image entrypoint: the
+// container command followed by its args. Command keeps the image entrypoint
+// (it replaces the image CMD), so images with a wrapper entrypoint still work.
+func containerArgv(c v1.ContainerSpec) []string {
+	argv := make([]string, 0, len(c.Command)+len(c.Args))
+	argv = append(argv, c.Command...)
+	return append(argv, c.Args...)
 }
 
 // stripDockerHeader removes the 8-byte Docker multiplexed stream header if present.
