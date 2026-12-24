@@ -22,31 +22,29 @@ func NewScheduler(store storage.Store) *Scheduler {
 
 // PickNode selects a running node for a pod that publishes the given ports.
 //
-// Worker nodes are preferred (any running node is used if there are none).
 // A pod publishes its ports on its node, so nodes where an active pod already
-// uses one of them are skipped. Among the rest, the node running the fewest
-// active pods wins, ties broken by node name. Placement is derived from stored
-// pods, so it is consistent across separate CLI invocations.
+// uses one of them are skipped. Worker nodes are preferred; other running
+// nodes (the control plane) are used only when no worker fits. Within a tier,
+// the node running the fewest active pods wins, ties broken by node name.
+// Placement is derived from stored pods, so it is consistent across separate
+// CLI invocations.
 func (s *Scheduler) PickNode(ctx context.Context, clusterName string, ports []int) (*storage.NodeRecord, error) {
 	nodes, err := s.store.ListNodes(ctx, clusterName)
 	if err != nil {
 		return nil, err
 	}
 
-	var candidates []storage.NodeRecord
+	var workers, others []storage.NodeRecord
 	for _, n := range nodes {
-		if n.Role == "worker" && n.Phase == "Running" {
-			candidates = append(candidates, n)
+		switch {
+		case n.Phase != "Running":
+		case n.Role == "worker":
+			workers = append(workers, n)
+		default:
+			others = append(others, n)
 		}
 	}
-	if len(candidates) == 0 {
-		for _, n := range nodes {
-			if n.Phase == "Running" {
-				candidates = append(candidates, n)
-			}
-		}
-	}
-	if len(candidates) == 0 {
+	if len(workers)+len(others) == 0 {
 		return nil, fmt.Errorf("no running nodes available in cluster %q", clusterName)
 	}
 
@@ -69,11 +67,18 @@ func (s *Scheduler) PickNode(ctx context.Context, clusterName string, ports []in
 		}
 	}
 
-	var fit []storage.NodeRecord
-	for _, n := range candidates {
-		if !conflicts(used[n.Name], ports) {
-			fit = append(fit, n)
+	fitting := func(tier []storage.NodeRecord) []storage.NodeRecord {
+		var fit []storage.NodeRecord
+		for _, n := range tier {
+			if !conflicts(used[n.Name], ports) {
+				fit = append(fit, n)
+			}
 		}
+		return fit
+	}
+	fit := fitting(workers)
+	if len(fit) == 0 {
+		fit = fitting(others)
 	}
 	if len(fit) == 0 {
 		return nil, fmt.Errorf("no node can run the pod: port(s) %s already in use on every node; "+

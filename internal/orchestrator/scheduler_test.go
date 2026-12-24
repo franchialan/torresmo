@@ -108,6 +108,17 @@ func TestSchedulerIgnoresPortsOfExitedPods(t *testing.T) {
 	}
 }
 
+func TestSchedulerUsesControlPlaneOnlyWhenNoWorkerFits(t *testing.T) {
+	store := schedulerStore(t, cp, w1)
+	if got, _ := pick(t, store, 6379); got != w1.Name {
+		t.Errorf("picked %s, want the worker while it fits", got)
+	}
+	addPod(t, store, "redis-a", w1.Name, "Running", `[{"containerPort":6379}]`)
+	if got, err := pick(t, store, 6379); err != nil || got != cp.Name {
+		t.Errorf("got %q %v, want the control plane once the worker's port is taken", got, err)
+	}
+}
+
 func TestSchedulerFallsBackToControlPlane(t *testing.T) {
 	store := schedulerStore(t, cp)
 	if got, err := pick(t, store); err != nil || got != cp.Name {
