@@ -97,6 +97,17 @@ List pods in a cluster.
 torresmo get pods [-n <namespace>] [--cluster <name>]
 ```
 
+`STATUS` reflects the pod's container when the command runs:
+
+| Status | Meaning |
+|---|---|
+| `Running` | Container is running |
+| `Pending` | Container was created but has not started |
+| `Succeeded` | Container exited with code 0 |
+| `Failed` | Container exited with a non-zero code, or no longer exists |
+
+Transitions are recorded as events (`ContainerExited`, `Completed`, `ContainerMissing`), visible with `torresmo events`.
+
 ### `torresmo get services`
 
 List services in a cluster.
@@ -489,7 +500,7 @@ torresmo proxy --auto [--cluster <name>] [--env]
 | Flag | Description |
 |------|-------------|
 | `--auto` | Auto-discover and forward all service ports |
-| `--env` | With `--auto`, print forwarded endpoints as `KEY=value` lines (e.g. `REDIS_HOST`, `REDIS_PORT`) |
+| `--env` | With `--auto`, print forwarded endpoints as `KEY=value` lines (e.g. `REDIS_HOST`, `REDIS_PORT`). For services with several ports, `<SVC>_PORT` is the first one and each port also gets its own key: `<SVC>_<NAME>_PORT` (e.g. `NATS_CLIENT_PORT`, `NATS_MONITOR_PORT`), or `<SVC>_PORT_<n>` if the port has no name |
 
 ```bash
 # Forward a specific port

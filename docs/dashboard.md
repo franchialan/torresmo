@@ -111,7 +111,7 @@ Lists all pods across namespaces. **Click any pod to open the Pod Detail Panel**
 | Namespace | Pod namespace |
 | Name | Pod name (clickable in web mode) |
 | Image | Container image |
-| Status | Running, Pending, Failed, etc. |
+| Status | `Running`, `Pending`, `Succeeded` or `Failed`, read from the container (see [`get pods`](cli-reference.md#torresmo-get-pods)) |
 | Node | Node where the pod is scheduled |
 
 ### Services Table
