@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/signal"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -19,7 +21,8 @@ var benchmarkRedisCmd = &cobra.Command{
 	Use:   "redis",
 	Short: "Benchmark a Redis instance in the cluster",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ctx := context.Background()
+		ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stopSignals()
 
 		clusterFlag, _ := cmd.Flags().GetString("cluster")
 		clusterName, err := resolveCluster(clusterFlag)
@@ -31,20 +34,11 @@ var benchmarkRedisCmd = &cobra.Command{
 		duration, _ := cmd.Flags().GetDuration("duration")
 		concurrency, _ := cmd.Flags().GetInt("concurrency")
 
-		o, err := getOrchestrator()
+		target, cleanup, err := benchmarkTarget(ctx, clusterName, namespace, "redis-0", 6379)
 		if err != nil {
 			return err
 		}
-
-		pod, err := o.GetPod(ctx, clusterName, namespace, "redis-0")
-		if err != nil {
-			return fmt.Errorf("failed to find redis pod: %w", err)
-		}
-		if pod.PodIP == "" {
-			return fmt.Errorf("redis pod has no IP address (phase: %s)", pod.Phase)
-		}
-
-		target := fmt.Sprintf("%s:6379", pod.PodIP)
+		defer cleanup()
 		fmt.Printf("Running benchmark against redis at %s...\n", target)
 
 		result, err := benchmark.BenchmarkRedis(ctx, benchmark.Options{
@@ -66,7 +60,8 @@ var benchmarkPostgresCmd = &cobra.Command{
 	Use:   "postgres",
 	Short: "Benchmark a Postgres instance in the cluster",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ctx := context.Background()
+		ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stopSignals()
 
 		clusterFlag, _ := cmd.Flags().GetString("cluster")
 		clusterName, err := resolveCluster(clusterFlag)
@@ -78,20 +73,11 @@ var benchmarkPostgresCmd = &cobra.Command{
 		duration, _ := cmd.Flags().GetDuration("duration")
 		concurrency, _ := cmd.Flags().GetInt("concurrency")
 
-		o, err := getOrchestrator()
+		target, cleanup, err := benchmarkTarget(ctx, clusterName, namespace, "postgres-0", 5432)
 		if err != nil {
 			return err
 		}
-
-		pod, err := o.GetPod(ctx, clusterName, namespace, "postgres-0")
-		if err != nil {
-			return fmt.Errorf("failed to find postgres pod: %w", err)
-		}
-		if pod.PodIP == "" {
-			return fmt.Errorf("postgres pod has no IP address (phase: %s)", pod.Phase)
-		}
-
-		target := fmt.Sprintf("%s:5432", pod.PodIP)
+		defer cleanup()
 		fmt.Printf("Running benchmark against postgres at %s...\n", target)
 
 		result, err := benchmark.BenchmarkPostgres(ctx, benchmark.Options{
@@ -114,7 +100,8 @@ var benchmarkHTTPCmd = &cobra.Command{
 	Short: "Benchmark an HTTP endpoint in the cluster",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		ctx := context.Background()
+		ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stopSignals()
 		podName := args[0]
 
 		clusterFlag, _ := cmd.Flags().GetString("cluster")
@@ -130,20 +117,11 @@ var benchmarkHTTPCmd = &cobra.Command{
 		path, _ := cmd.Flags().GetString("path")
 		method, _ := cmd.Flags().GetString("method")
 
-		o, err := getOrchestrator()
+		target, cleanup, err := benchmarkTarget(ctx, clusterName, namespace, podName, port)
 		if err != nil {
 			return err
 		}
-
-		pod, err := o.GetPod(ctx, clusterName, namespace, podName)
-		if err != nil {
-			return fmt.Errorf("failed to find pod %q: %w", podName, err)
-		}
-		if pod.PodIP == "" {
-			return fmt.Errorf("pod %q has no IP address (phase: %s)", podName, pod.Phase)
-		}
-
-		target := fmt.Sprintf("%s:%d", pod.PodIP, port)
+		defer cleanup()
 		fmt.Printf("Running benchmark against http at %s...\n", target)
 
 		result, err := benchmark.BenchmarkHTTP(ctx, benchmark.Options{
@@ -161,6 +139,20 @@ var benchmarkHTTPCmd = &cobra.Command{
 		fmt.Print(benchmark.FormatResult(result))
 		return nil
 	},
+}
+
+// benchmarkTarget exposes a pod port on the host loopback interface so the
+// benchmark, which runs on the host, can reach it.
+func benchmarkTarget(ctx context.Context, clusterName, namespace, podName string, port int) (string, func(), error) {
+	hf, err := newHostForwarder(clusterName)
+	if err != nil {
+		return "", nil, err
+	}
+	fwd, err := hf.pod(ctx, namespace, podName, port, 0)
+	if err != nil {
+		return "", nil, fmt.Errorf("benchmark setup: %w", err)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", fwd.LocalPort), func() { hf.stop(fwd) }, nil
 }
 
 func init() {

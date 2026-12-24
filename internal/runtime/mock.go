@@ -202,3 +202,13 @@ func (m *MockRuntime) NetworkExists(name string) bool {
 	defer m.mu.Unlock()
 	return m.networks[name]
 }
+
+// ContainerConfigOf returns the config a container was created with, or nil (test helper).
+func (m *MockRuntime) ContainerConfigOf(id string) *ContainerConfig {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.containers[id]; ok {
+		return c.Config
+	}
+	return nil
+}

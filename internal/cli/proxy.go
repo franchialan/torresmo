@@ -53,31 +53,18 @@ Examples:
 			return err
 		}
 
-		o, err := getOrchestrator()
+		hf, err := newHostForwarder(clusterName)
 		if err != nil {
 			return err
 		}
 
-		pod, err := o.GetPod(ctx, clusterName, namespace, podName)
-		if err != nil {
-			return fmt.Errorf("failed to find pod %q: %w", podName, err)
-		}
-
-		if pod.PodIP == "" {
-			return fmt.Errorf("pod %q has no IP address (phase: %s)", podName, pod.Phase)
-		}
-
-		remoteAddr := fmt.Sprintf("%s:%d", pod.PodIP, remotePort)
-
-		pm := network.NewProxyManager()
-		defer pm.StopAll()
-
-		pf, err := pm.Forward(ctx, localPort, remoteAddr)
+		pf, err := hf.pod(ctx, namespace, podName, remotePort, localPort)
 		if err != nil {
 			return fmt.Errorf("failed to start port-forward: %w", err)
 		}
+		defer hf.stop(pf)
 
-		fmt.Printf("Forwarding localhost:%d → %s:%d\n", pf.LocalPort, pod.PodIP, remotePort)
+		fmt.Printf("Forwarding localhost:%d → pod/%s:%d\n", pf.LocalPort, podName, remotePort)
 		fmt.Println("Press Ctrl+C to stop.")
 
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
@@ -121,8 +108,16 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 		return nil
 	}
 
-	pm := network.NewProxyManager()
-	defer pm.StopAll()
+	hf, err := newHostForwarder(clusterName)
+	if err != nil {
+		return err
+	}
+	var active []*network.ActiveForward
+	defer func() {
+		for _, f := range active {
+			hf.stop(f)
+		}
+	}()
 
 	type autoServicePort struct {
 		Port       int    `json:"port"`
@@ -130,11 +125,8 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 		Protocol   string `json:"protocol"`
 	}
 
-	for _, svc := range services {
-		if svc.ClusterIP == "" {
-			continue
-		}
-
+	for i := range services {
+		svc := &services[i]
 		var ports []autoServicePort
 		if svc.Ports != "" {
 			if err := json.Unmarshal([]byte(svc.Ports), &ports); err != nil {
@@ -144,21 +136,25 @@ func runAutoProxy(ctx context.Context, clusterName, namespace string, envMode bo
 		}
 
 		for _, p := range ports {
-			remoteAddr := fmt.Sprintf("%s:%d", svc.ClusterIP, p.TargetPort)
-			pf, err := pm.Forward(ctx, p.Port, remoteAddr)
+			pf, err := hf.service(ctx, svc, p.TargetPort, p.Port)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "warning: failed to forward port %d for service %q: %v\n", p.Port, svc.Name, err)
 				continue
 			}
+			active = append(active, pf)
 
 			if envMode {
 				envKey := strings.ToUpper(strings.ReplaceAll(svc.Name, "-", "_"))
 				fmt.Printf("%s_HOST=127.0.0.1\n", envKey)
 				fmt.Printf("%s_PORT=%d\n", envKey, pf.LocalPort)
 			} else {
-				fmt.Printf("Forwarding localhost:%d → %s (service/%s)\n", pf.LocalPort, remoteAddr, svc.Name)
+				fmt.Printf("Forwarding localhost:%d → service/%s:%d\n", pf.LocalPort, svc.Name, p.TargetPort)
 			}
 		}
+	}
+
+	if len(active) == 0 {
+		return fmt.Errorf("no services could be forwarded")
 	}
 
 	if !envMode {

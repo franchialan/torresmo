@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/torresmo-dev/torresmo/internal/network"
 	"github.com/torresmo-dev/torresmo/internal/tunnel"
 )
 
@@ -55,21 +56,18 @@ Examples:
 		namespace, _ := cmd.Flags().GetString("namespace")
 		provider, _ := cmd.Flags().GetString("provider")
 
-		o, err := getOrchestrator()
+		hf, err := newHostForwarder(clusterName)
 		if err != nil {
 			return err
 		}
 
-		pod, err := o.GetPod(ctx, clusterName, namespace, podName)
+		fwd, err := hf.pod(ctx, namespace, podName, port, 0)
 		if err != nil {
-			return fmt.Errorf("failed to find pod %q: %w", podName, err)
+			return fmt.Errorf("failed to start tunnel: %w", err)
 		}
+		defer hf.stop(fwd)
 
-		if pod.PodIP == "" {
-			return fmt.Errorf("pod %q has no IP address (phase: %s)", podName, pod.Phase)
-		}
-
-		remoteAddr := fmt.Sprintf("%s:%d", pod.PodIP, port)
+		remoteAddr := fmt.Sprintf("127.0.0.1:%d", fwd.LocalPort)
 
 		mgr := tunnel.NewManager()
 		defer mgr.StopAll()
@@ -91,7 +89,7 @@ Examples:
 
 		fmt.Println("🐷 Torresmo Tunnel")
 		fmt.Printf("Local:    localhost:%d\n", t.LocalPort)
-		fmt.Printf("Remote:   %s:%d\n", pod.PodIP, port)
+		fmt.Printf("Remote:   pod/%s:%d\n", podName, port)
 		fmt.Printf("Provider: %s\n", t.Provider)
 		fmt.Println("Status:   Connected ✓")
 		fmt.Println()
@@ -125,6 +123,17 @@ func runAutoTunnel(ctx context.Context, clusterName string) error {
 	mgr := tunnel.NewManager()
 	defer mgr.StopAll()
 
+	hf, err := newHostForwarder(clusterName)
+	if err != nil {
+		return err
+	}
+	var forwards []*network.ActiveForward
+	defer func() {
+		for _, f := range forwards {
+			hf.stop(f)
+		}
+	}()
+
 	type tunnelServicePort struct {
 		Port       int    `json:"port"`
 		TargetPort int    `json:"targetPort"`
@@ -134,11 +143,8 @@ func runAutoTunnel(ctx context.Context, clusterName string) error {
 	fmt.Println("🐷 Torresmo Tunnel (auto)")
 
 	count := 0
-	for _, svc := range services {
-		if svc.ClusterIP == "" {
-			continue
-		}
-
+	for i := range services {
+		svc := &services[i]
 		var ports []tunnelServicePort
 		if svc.Ports != "" {
 			if err := json.Unmarshal([]byte(svc.Ports), &ports); err != nil {
@@ -148,8 +154,15 @@ func runAutoTunnel(ctx context.Context, clusterName string) error {
 		}
 
 		for _, p := range ports {
-			remoteAddr := fmt.Sprintf("%s:%d", svc.ClusterIP, p.TargetPort)
-			_, err := mgr.CreateLocal(ctx, p.Port, remoteAddr)
+			fwd, err := hf.service(ctx, svc, p.TargetPort, 0)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: failed to reach port %d of service %q: %v\n", p.TargetPort, svc.Name, err)
+				continue
+			}
+			forwards = append(forwards, fwd)
+
+			remoteAddr := fmt.Sprintf("127.0.0.1:%d", fwd.LocalPort)
+			_, err = mgr.CreateLocal(ctx, p.Port, remoteAddr)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "warning: failed to tunnel port %d for service %q: %v\n", p.Port, svc.Name, err)
 				continue
