@@ -89,6 +89,9 @@ var composeUpCmd = &cobra.Command{
 			fmt.Printf("  ⚠ %s\n", w)
 		}
 
+		// Everything is attempted; failures are counted and reported at the end.
+		deployed, failed := 0, 0
+
 		// Install known addons
 		if len(result.KnownAddons) > 0 {
 			registry, err := getAddonRegistry()
@@ -102,9 +105,11 @@ var composeUpCmd = &cobra.Command{
 					Namespace:   "default",
 				})
 				if err != nil {
-					fmt.Printf("  ⚠ Addon %q: %v\n", addonName, err)
+					fmt.Printf("  ✗ Addon %q: %v\n", addonName, err)
+					failed++
 				} else {
 					fmt.Printf("  ✓ Addon %q installed\n", addonName)
+					deployed++
 				}
 			}
 		}
@@ -119,22 +124,30 @@ var composeUpCmd = &cobra.Command{
 			dep := &result.Deployments[i]
 			fmt.Printf("  Applying deployment %q...\n", dep.Name)
 			if err := o.ApplyDeployment(ctx, clusterName, dep); err != nil {
-				return fmt.Errorf("applying deployment %q: %w", dep.Name, err)
+				fmt.Printf("  ✗ Deployment %q: %v\n", dep.Name, err)
+				failed++
+				continue
 			}
 			fmt.Printf("  ✓ Deployment %q applied\n", dep.Name)
+			deployed++
 		}
 
 		for i := range result.Services {
 			svc := &result.Services[i]
 			fmt.Printf("  Applying service %q...\n", svc.Name)
 			if err := o.ApplyService(ctx, clusterName, svc); err != nil {
-				return fmt.Errorf("applying service %q: %w", svc.Name, err)
+				fmt.Printf("  ✗ Service %q: %v\n", svc.Name, err)
+				failed++
+				continue
 			}
 			fmt.Printf("  ✓ Service %q applied\n", svc.Name)
+			deployed++
 		}
 
-		total := len(result.Deployments) + len(result.Services) + len(result.KnownAddons)
-		fmt.Printf("✓ Deployed %d resources to cluster %q\n", total, clusterName)
+		if failed > 0 {
+			return fmt.Errorf("deployed %d of %d resources to cluster %q; %d failed (see above)", deployed, deployed+failed, clusterName, failed)
+		}
+		fmt.Printf("✓ Deployed %d resources to cluster %q\n", deployed, clusterName)
 		return nil
 	},
 }

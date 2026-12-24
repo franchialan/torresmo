@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -571,6 +572,7 @@ func (o *Orchestrator) ApplyDeployment(ctx context.Context, clusterName string, 
 	}
 
 	readyCount := 0
+	var firstErr error
 	for i := 0; i < replicas; i++ {
 		podName := dep.Name + "-" + randomSuffix()
 		pod := &v1.Pod{
@@ -584,6 +586,9 @@ func (o *Orchestrator) ApplyDeployment(ctx context.Context, clusterName string, 
 		}
 		if err := o.CreatePod(ctx, clusterName, pod); err != nil {
 			o.emitEvent(ctx, clusterName, namespace, "Deployment", dep.Name, "Warning", "PodCreateFailed", fmt.Sprintf("Failed to create pod %q: %v", podName, err))
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		readyCount++
@@ -599,6 +604,9 @@ func (o *Orchestrator) ApplyDeployment(ctx context.Context, clusterName string, 
 	}
 
 	o.emitEvent(ctx, clusterName, namespace, "Deployment", dep.Name, "Normal", "Created", fmt.Sprintf("Deployment %q created with %d/%d replicas ready", dep.Name, readyCount, replicas))
+	if firstErr != nil {
+		return fmt.Errorf("deployment %q: %d/%d replicas created: %w", dep.Name, readyCount, replicas, firstErr)
+	}
 	return nil
 }
 
@@ -618,6 +626,7 @@ func (o *Orchestrator) reconcileDeploymentPods(ctx context.Context, clusterName,
 	}
 
 	current := len(depPods)
+	var errs []error
 
 	if current < desiredReplicas {
 		for i := 0; i < desiredReplicas-current; i++ {
@@ -631,12 +640,17 @@ func (o *Orchestrator) reconcileDeploymentPods(ctx context.Context, clusterName,
 				},
 				Spec: spec,
 			}
-			_ = o.CreatePod(ctx, clusterName, pod)
+			if err := o.CreatePod(ctx, clusterName, pod); err != nil {
+				o.emitEvent(ctx, clusterName, namespace, "Deployment", depName, "Warning", "PodCreateFailed", fmt.Sprintf("Failed to create pod %q: %v", podName, err))
+				errs = append(errs, err)
+			}
 		}
 	} else if current > desiredReplicas {
 		toRemove := current - desiredReplicas
 		for i := 0; i < toRemove && i < len(depPods); i++ {
-			_ = o.DeletePod(ctx, clusterName, namespace, depPods[i].Name)
+			if err := o.DeletePod(ctx, clusterName, namespace, depPods[i].Name); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 
@@ -663,7 +677,7 @@ func (o *Orchestrator) reconcileDeploymentPods(ctx context.Context, clusterName,
 		_ = o.store.SaveDeployment(ctx, dep)
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 func (o *Orchestrator) ListDeployments(ctx context.Context, clusterName, namespace string) ([]storage.DeploymentRecord, error) {
@@ -895,6 +909,8 @@ func (o *Orchestrator) ApplyManifestFile(ctx context.Context, clusterName, path 
 		return fmt.Errorf("reading path %q: %w", path, err)
 	}
 
+	// Every manifest is applied even if an earlier one fails; all failures are returned.
+	var errs []error
 	if info.IsDir() {
 		entries, err := os.ReadDir(path)
 		if err != nil {
@@ -909,10 +925,10 @@ func (o *Orchestrator) ApplyManifestFile(ctx context.Context, clusterName, path 
 				continue
 			}
 			if err := o.ApplyManifestFile(ctx, clusterName, filepath.Join(path, entry.Name())); err != nil {
-				return err
+				errs = append(errs, err)
 			}
 		}
-		return nil
+		return errors.Join(errs...)
 	}
 
 	data, err := os.ReadFile(path)
@@ -927,10 +943,10 @@ func (o *Orchestrator) ApplyManifestFile(ctx context.Context, clusterName, path 
 			continue
 		}
 		if err := o.ApplyManifest(ctx, clusterName, doc); err != nil {
-			return fmt.Errorf("applying document from %q: %w", path, err)
+			errs = append(errs, fmt.Errorf("applying document from %q: %w", path, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func splitYAMLDocuments(data []byte) [][]byte {
