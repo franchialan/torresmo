@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
@@ -114,6 +115,31 @@ func TestRestoreRecreatesWhatWasRemoved(t *testing.T) {
 	}
 	if _, err := e.store.GetService(e.ctx, "dev", "default", "api"); err != nil {
 		t.Error("the service must still be there")
+	}
+}
+
+func TestRestoreBringsADeploymentBackToItsReplicaCount(t *testing.T) {
+	e := newEnv(t)
+	e.populate(t, "dev")
+	_ = e.snaps.Create(e.ctx, "good", "dev")
+
+	pods, _ := e.store.ListPods(e.ctx, "dev", "default")
+	for _, p := range pods {
+		if strings.HasPrefix(p.Name, "api-") {
+			_ = e.orch.DeletePod(e.ctx, "dev", "default", p.Name) // lose one replica
+			break
+		}
+	}
+	if n := countPods(t, e, "dev", "default"); n != 1 {
+		t.Fatalf("setup: %d api pods, want 1", n)
+	}
+
+	snap, _ := e.snaps.Get("good")
+	if rep, err := e.restorer().Restore(e.ctx, snap, ""); err != nil || len(rep.Failed) > 0 {
+		t.Fatalf("restore: %v %+v", err, rep)
+	}
+	if n := countPods(t, e, "dev", "default"); n != 2 {
+		t.Errorf("api pods = %d, want 2 (the stored ready count still said 2)", n)
 	}
 }
 

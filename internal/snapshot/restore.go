@@ -165,7 +165,8 @@ func (r *Restorer) restoreDeployment(ctx context.Context, d *storage.DeploymentR
 	_ = json.Unmarshal([]byte(d.Labels), &labels)
 	_ = json.Unmarshal([]byte(d.Selector), &selector)
 
-	if existing, err := r.Store.GetDeployment(ctx, clusterName, d.Namespace, d.Name); err == nil && existing.Replicas == d.Replicas && existing.ReadyReplicas == d.Replicas {
+	if existing, err := r.Store.GetDeployment(ctx, clusterName, d.Namespace, d.Name); err == nil &&
+		existing.Replicas == d.Replicas && r.runningReplicas(ctx, clusterName, d) == d.Replicas {
 		rep.Existing = append(rep.Existing, id)
 		return
 	}
@@ -183,6 +184,24 @@ func (r *Restorer) restoreDeployment(ctx context.Context, d *storage.DeploymentR
 		return
 	}
 	rep.Restored = append(rep.Restored, id)
+}
+
+// runningReplicas counts the deployment's pods that are actually running (the
+// stored ready count is not updated when a pod disappears).
+func (r *Restorer) runningReplicas(ctx context.Context, clusterName string, d *storage.DeploymentRecord) int {
+	pods, err := r.Orch.ListPods(ctx, clusterName, d.Namespace)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, p := range pods {
+		var labels map[string]string
+		_ = json.Unmarshal([]byte(p.Labels), &labels)
+		if labels["torresmo.dev/deployment"] == d.Name && p.Phase == "Running" {
+			n++
+		}
+	}
+	return n
 }
 
 // internalPodLabels are set by torresmo when it places a pod and must not be
