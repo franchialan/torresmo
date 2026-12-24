@@ -59,7 +59,7 @@ torresmo create cluster -t go-api --name dev
 | AI-powered CLI | ❌ | ❌ | ✅ `torresmo "install redis"` |
 | TUI Dashboard | ❌ | ❌ (k9s external) | ✅ `dashboard` |
 | Environment snapshots | ❌ | ❌ | ✅ `snapshot create` |
-| Pre-built templates | ❌ | ❌ | ✅ 9 templates |
+| Pre-built templates | ❌ | ❌ | ✅ 10 templates |
 | Hot-reload dev mode | ❌ Volume hacks | ❌ (Tilt/Skaffold) | ✅ `dev start` |
 | Mock servers | ❌ | ❌ | ✅ `mock create` |
 | Benchmarking | ❌ | ❌ | ✅ `benchmark redis` |
@@ -228,13 +228,12 @@ torresmo apply -f k8s/service.yaml       # apiVersion: v1 ✅
 torresmo apply -f k8s/                   # entire directory ✅
 ```
 
-Supported apiVersions:
-- `torresmo.io/v1` (native)
-- `apps/v1` (Deployments, StatefulSets)
-- `v1` (Pods, Services, Namespaces, ConfigMaps)
-- `batch/v1` (Jobs)
+Supported kinds:
+- `torresmo.io/v1` (native): Pod, Deployment, Service, Namespace
+- `apps/v1`: Deployment
+- `v1`: Pod, Service, Namespace
 
-No changes needed to your existing YAML files.
+Manifests using these kinds work without changes. Other kinds (for example Job, StatefulSet or ConfigMap) are rejected with `unsupported kind`.
 
 > **Note:** Complex K8s features like RBAC, CRDs, and Operators are not supported.
 
@@ -316,8 +315,12 @@ curl -fsSL https://raw.githubusercontent.com/franchialan/torresmo/main/scripts/i
 
 ### From source
 
+Requires Go 1.26.2 or later.
+
 ```bash
-go install github.com/torresmo-dev/torresmo/cmd/torresmo@latest
+git clone https://github.com/franchialan/torresmo.git
+cd torresmo
+go install ./cmd/torresmo
 ```
 
 ## Quick Start

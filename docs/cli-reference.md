@@ -140,9 +140,8 @@ torresmo apply -f <file|dir> [--cluster <name>]
 | `torresmo.io/v1` | Pod, Deployment, Service, Namespace |
 | `apps/v1` | Deployment |
 | `v1` | Pod, Service, Namespace |
-| `batch/v1` | Job |
 
-Existing Kubernetes YAML manifests work without modification.
+Existing Kubernetes manifests that use these kinds work without modification. Other kinds (for example Job, StatefulSet or ConfigMap) are rejected with `unsupported kind`.
 
 ```bash
 # Apply a single file
@@ -288,7 +287,7 @@ torresmo addon info <name>
 
 ### `torresmo addon publish`
 
-Publish an addon to the registry.
+Save a community addon manifest to the local addon store (`~/.torresmo/addons/`), so it can be installed by name. There is no shared registry; share the manifest file to share the addon.
 
 ```bash
 torresmo addon publish <manifest-path>

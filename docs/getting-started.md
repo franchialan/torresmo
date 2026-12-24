@@ -22,8 +22,12 @@ curl -fsSL https://raw.githubusercontent.com/torresmo-dev/torresmo/main/scripts/
 
 ### From source
 
+Requires Go 1.26.2 or later.
+
 ```bash
-go install github.com/torresmo-dev/torresmo/cmd/torresmo@latest
+git clone https://github.com/franchialan/torresmo.git
+cd torresmo
+go install ./cmd/torresmo
 ```
 
 ## Verify Installation
@@ -117,7 +121,7 @@ If you already have Kubernetes YAML manifests, they work directly:
 torresmo apply -f k8s/
 ```
 
-Supported apiVersions include `apps/v1`, `v1`, and `batch/v1` in addition to `torresmo.io/v1`.
+Supported kinds are Pod, Deployment, Service and Namespace, using `apps/v1`, `v1` or `torresmo.io/v1`.
 
 ## Use AI Agent Mode
 
