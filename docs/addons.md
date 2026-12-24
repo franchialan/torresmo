@@ -974,7 +974,7 @@ torresmo get pods
 torresmo addon publish my-addon/manifest.yaml
 ```
 
-This makes your addon discoverable to other torresmo users.
+This saves the addon to your **local** addon store (`~/.torresmo/addons/`), so it shows up in `torresmo addon search` and can be installed by name (`torresmo addon install my-cache`) on your machine. There is no shared registry: to share an addon with your team, share the manifest file (for example in your repository), and each person runs `torresmo addon install --from-manifest <file>` or `torresmo addon publish <file>`.
 
 ### Installing from a Manifest
 
