@@ -329,7 +329,7 @@ Sets environment variables for the target's container. Uses arbitrary HCL key-va
 
 ```hcl
 env {
-  DATABASE_URL = "postgres://dev:dev@postgres.default:5432/testdb"
+  DATABASE_URL = "postgres://torresmo:torresmo@postgres.default:5432/torresmo"
   REDIS_URL    = "redis.default:6379"
   LOG_LEVEL    = "debug"
 }
@@ -341,7 +341,13 @@ All values must be strings. A target can have multiple `env` blocks — they are
 
 ### `needs_cluster`
 
-Boolean flag. When `true`, the target requires a running torresmo cluster. If no cluster is available, the pipeline runner will create or start one before executing this target.
+Boolean flag. When `true`, the target runs connected to a torresmo cluster: its container joins the cluster network, and service names (`redis.default`, `postgres.default`, or just `redis` for the `default` namespace) resolve to the cluster's services.
+
+Which cluster is used:
+
+1. the one passed with `--cluster` (`torresmo pipeline run --cluster dev`, `torresmo test --cluster dev`);
+2. otherwise the active cluster (see `torresmo context`);
+3. otherwise an **ephemeral cluster** is created for the run and deleted at the end. Pass `--keep` to keep it for debugging.
 
 ```hcl
 target "integration-test" {
@@ -357,7 +363,7 @@ Default: `false`
 
 ### `addons`
 
-A list of addon names that the target needs. When `needs_cluster` is `true` and `addons` are specified, the pipeline runner ensures these addons are installed in the cluster before the target executes.
+A list of addon names that the target needs. Declaring `addons` implies `needs_cluster`. Before the target runs, missing addons are installed in the `default` namespace of the cluster, and the runner waits (up to 90 seconds) until each of them accepts connections, so the first command can use them right away. Addons that are already running are reused.
 
 ```hcl
 target "integration-test" {
@@ -563,7 +569,7 @@ target "integration-test" {
 
   env {
     REDIS_URL    = "redis.default:6379"
-    DATABASE_URL = "postgres://dev:dev@postgres.default:5432/testdb"
+    DATABASE_URL = "postgres://torresmo:torresmo@postgres.default:5432/torresmo"
     LOG_LEVEL    = "debug"
   }
 
@@ -626,7 +632,7 @@ target "integration-test" {
 
   env {
     REDIS_URL    = "redis.default:6379"
-    DATABASE_URL = "postgres://dev:dev@postgres.default:5432/testdb"
+    DATABASE_URL = "postgres://torresmo:torresmo@postgres.default:5432/torresmo"
   }
 
   run "go test -tags=integration -v ./test/integration/..." {}

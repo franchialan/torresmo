@@ -32,6 +32,7 @@ type Runner struct {
 	workdir   string
 	artifacts map[string]string // target name -> host artifact directory
 	verbose   bool
+	cluster   ClusterProvider
 	tracker   *Tracker // may be nil
 	mu        sync.Mutex
 }
@@ -41,6 +42,21 @@ type RunOptions struct {
 	Target   string // specific target, or empty for all
 	Verbose  bool
 	Parallel bool // run independent targets in parallel
+	// Cluster provides a cluster to targets with needs_cluster or addons.
+	// Without it, such targets fail.
+	Cluster ClusterProvider
+}
+
+// ClusterEnv is how a target container joins a cluster.
+type ClusterEnv struct {
+	Network string   // runtime network to attach the container to
+	Hosts   []string // "name:ip" entries so service names resolve
+}
+
+// ClusterProvider makes a cluster, with the given addons installed, available
+// to pipeline targets. It may be called concurrently and more than once.
+type ClusterProvider interface {
+	Prepare(ctx context.Context, addons []string) (*ClusterEnv, error)
 }
 
 // NewRunner creates a pipeline runner.
@@ -61,6 +77,7 @@ func (r *Runner) SetTracker(t *Tracker) {
 // Run executes the pipeline targets according to the given options.
 func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) {
 	r.verbose = opts.Verbose
+	r.cluster = opts.Cluster
 
 	// Clean up all artifact directories when the run completes.
 	defer func() {
@@ -218,6 +235,32 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		},
 	}
 
+	var networks, extraHosts []string
+	if target.NeedsCluster || len(target.Addons) > 0 {
+		if r.cluster == nil {
+			result.Status = "failed"
+			result.Error = fmt.Errorf("target %q needs a cluster, but none is available", targetName)
+			result.Duration = time.Since(start)
+			r.trackFailure(ctx, targetName, result)
+			return result
+		}
+		if len(target.Addons) > 0 {
+			r.printStep(targetName, fmt.Sprintf("preparing cluster with addons: %s", strings.Join(target.Addons, ", ")))
+		} else {
+			r.printStep(targetName, "preparing cluster")
+		}
+		env, err := r.cluster.Prepare(ctx, target.Addons)
+		if err != nil {
+			result.Status = "failed"
+			result.Error = fmt.Errorf("preparing cluster: %w", err)
+			result.Duration = time.Since(start)
+			r.trackFailure(ctx, targetName, result)
+			return result
+		}
+		networks = []string{env.Network}
+		extraHosts = env.Hosts
+	}
+
 	containerName := fmt.Sprintf("torresmo-pipeline-%s-%d", targetName, time.Now().UnixNano())
 
 	containerID, err := r.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
@@ -226,6 +269,8 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		Command:    []string{"sleep", "3600"},
 		WorkingDir: workdir, // run blocks and relative artifact paths resolve here
 		Env:        envList,
+		Networks:   networks,
+		ExtraHosts: extraHosts,
 		Labels: map[string]string{
 			"torresmo.dev/pipeline": "true",
 			"torresmo.dev/target":   targetName,

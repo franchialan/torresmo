@@ -332,6 +332,8 @@ torresmo pipeline run [flags]
 | `--verbose` | Show detailed build output |
 | `--file <path>` | Path to Torresmofile (default: `./Torresmofile`) |
 | `--no-parallel` | Disable parallel execution |
+| `--cluster <name>` | Cluster for targets with `needs_cluster`/`addons` (default: the active cluster, else an ephemeral one) |
+| `--keep` | Keep the ephemeral cluster created for those targets |
 
 ```bash
 # Run all targets
@@ -379,8 +381,10 @@ torresmo test [flags]
 | `--target <name>` | Run a specific test target |
 | `--file <path>` | Path to Torresmofile |
 | `--verbose` | Show detailed test output |
+| `--cluster <name>` | Cluster for targets that need one |
+| `--keep` | Keep the ephemeral cluster after the run |
 
-With `--integration`, a target marked `needs_cluster = true` requires an existing cluster (the active one, see `torresmo context`); it is not created for you. The `--keep`, `--report` and `--output` flags are accepted but not implemented yet.
+Targets with `needs_cluster` or `addons` run against `--cluster`, the active cluster, or, if there is none, an ephemeral cluster that is deleted afterwards (`--keep` keeps it). See [`needs_cluster`](torresmofile.md#needs_cluster). The `--report` and `--output` flags are accepted but not implemented yet.
 
 ---
 

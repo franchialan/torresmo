@@ -147,3 +147,88 @@ target "t" {
 		t.Fatalf("results = %+v, want the target to fail with the copy error (it used to succeed)", results)
 	}
 }
+
+type fakeCluster struct {
+	calls  [][]string
+	err    error
+	called chan struct{}
+}
+
+func (f *fakeCluster) Prepare(_ context.Context, addons []string) (*ClusterEnv, error) {
+	f.calls = append(f.calls, addons)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &ClusterEnv{Network: "torresmo-dev", Hosts: []string{"redis.default:10.244.0.3", "redis:10.244.0.3"}}, nil
+}
+
+const clusterPipeline = `
+version = "0.1"
+target "unit" {
+  from_image = "alpine:3.19"
+  run "true" {}
+}
+target "integration" {
+  from_image    = "alpine:3.19"
+  needs_cluster = true
+  addons        = ["redis"]
+  run "true" {}
+}`
+
+func runWithCluster(t *testing.T, provider ClusterProvider, rt *runtime.MockRuntime) map[string]RunResult {
+	t.Helper()
+	tf, err := Parse("Torresmofile", []byte(clusterPipeline))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := RunOptions{}
+	if provider != nil {
+		opts.Cluster = provider
+	}
+	results, _ := NewRunner(rt, tf, t.TempDir()).Run(context.Background(), opts)
+	m := map[string]RunResult{}
+	for _, r := range results {
+		m[r.Target] = r
+	}
+	return m
+}
+
+func TestClusterTargetJoinsTheClusterNetwork(t *testing.T) {
+	rt := runtime.NewMockRuntime()
+	configs := map[string]*runtime.ContainerConfig{}
+	rt.OnCreateContainer(func(c *runtime.ContainerConfig) error {
+		configs[c.Labels["torresmo.dev/target"]] = c
+		return nil
+	})
+	fc := &fakeCluster{}
+	results := runWithCluster(t, fc, rt)
+
+	if results["integration"].Status != "success" || results["unit"].Status != "success" {
+		t.Fatalf("results = %+v", results)
+	}
+	if len(fc.calls) != 1 || strings.Join(fc.calls[0], ",") != "redis" {
+		t.Errorf("Prepare calls = %v, want one call with the target's addons (and none for 'unit')", fc.calls)
+	}
+	in := configs["integration"]
+	if strings.Join(in.Networks, ",") != "torresmo-dev" || len(in.ExtraHosts) != 2 {
+		t.Errorf("integration container networks=%v hosts=%v, want the cluster network and service names", in.Networks, in.ExtraHosts)
+	}
+	if u := configs["unit"]; len(u.Networks) != 0 || len(u.ExtraHosts) != 0 {
+		t.Errorf("unit container joined the cluster: networks=%v hosts=%v", u.Networks, u.ExtraHosts)
+	}
+}
+
+func TestClusterTargetWithoutProviderFails(t *testing.T) {
+	results := runWithCluster(t, nil, runtime.NewMockRuntime())
+	r := results["integration"]
+	if r.Status != "failed" || !strings.Contains(r.Error.Error(), "needs a cluster") {
+		t.Errorf("integration = %+v, want a clear failure (needs_cluster used to be ignored)", r)
+	}
+}
+
+func TestClusterPreparationErrorFailsTheTarget(t *testing.T) {
+	results := runWithCluster(t, &fakeCluster{err: context.DeadlineExceeded}, runtime.NewMockRuntime())
+	if r := results["integration"]; r.Status != "failed" || !strings.Contains(r.Error.Error(), "preparing cluster") {
+		t.Errorf("integration = %+v, want the preparation error", r)
+	}
+}

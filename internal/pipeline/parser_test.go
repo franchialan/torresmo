@@ -98,7 +98,7 @@ func TestParseExampleTorresmofile(t *testing.T) {
 	if env["REDIS_URL"] != "redis.default:6379" {
 		t.Errorf("REDIS_URL = %q", env["REDIS_URL"])
 	}
-	if env["DATABASE_URL"] != "postgres://dev:dev@postgres.default:5432/testdb" {
+	if env["DATABASE_URL"] != "postgres://torresmo:torresmo@postgres.default:5432/torresmo" {
 		t.Errorf("DATABASE_URL = %q", env["DATABASE_URL"])
 	}
 

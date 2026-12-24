@@ -20,14 +20,13 @@ var testCmd = &cobra.Command{
 		file, _ := cmd.Flags().GetString("file")
 		target, _ := cmd.Flags().GetString("target")
 		keep, _ := cmd.Flags().GetBool("keep")
+		clusterFlag, _ := cmd.Flags().GetString("cluster")
 		verbose, _ := cmd.Flags().GetBool("verbose")
-
-		// Suppress unused-variable lint; --keep and --report are wired for
-		// future cluster lifecycle and report-generation support.
-		_ = keep
+		provider := &pipelineCluster{requested: clusterFlag, keep: keep}
+		defer provider.Cleanup()
 
 		if _, err := os.Stat(file); os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "Hint: Create a Torresmofile with a \"test\" target to run tests.\nSee: https://torresmo.dev/docs/pipeline\n")
+			fmt.Fprintf(os.Stderr, "Hint: Create a Torresmofile with a \"test\" target to run tests.\nSee: https://github.com/franchialan/torresmo/blob/main/docs/torresmofile.md\n")
 			return fmt.Errorf("torresmofile not found at %q", file)
 		}
 
@@ -37,13 +36,13 @@ var testCmd = &cobra.Command{
 		}
 
 		if integration {
-			return runIntegrationTest(tf, target, verbose)
+			return runIntegrationTest(tf, target, verbose, provider)
 		}
-		return runUnitTest(tf, target, verbose)
+		return runUnitTest(tf, target, verbose, provider)
 	},
 }
 
-func runIntegrationTest(tf *pipeline.Torresmofile, target string, verbose bool) error {
+func runIntegrationTest(tf *pipeline.Torresmofile, target string, verbose bool, provider pipeline.ClusterProvider) error {
 	if target == "" {
 		// Prefer "integration-test" target; fall back to the --target flag's
 		// default of "test".
@@ -54,25 +53,14 @@ func runIntegrationTest(tf *pipeline.Torresmofile, target string, verbose bool) 
 		}
 	}
 
-	t, err := tf.GetTarget(target)
-	if err != nil {
+	if _, err := tf.GetTarget(target); err != nil {
 		return fmt.Errorf("target %q not found in Torresmofile", target)
 	}
 
-	if t.NeedsCluster {
-		clusterName, err := resolveCluster("")
-		if err != nil {
-			fmt.Println("⚠  Target requires a cluster but none was found.")
-			fmt.Println("   Create one with: torresmo create cluster --name my-cluster")
-			return err
-		}
-		fmt.Printf("Using cluster %q for integration tests\n", clusterName)
-	}
-
-	return runPipelineTarget(tf, target, verbose)
+	return runPipelineTarget(tf, target, verbose, provider)
 }
 
-func runUnitTest(tf *pipeline.Torresmofile, target string, verbose bool) error {
+func runUnitTest(tf *pipeline.Torresmofile, target string, verbose bool, provider pipeline.ClusterProvider) error {
 	if target == "" {
 		target = "test"
 	}
@@ -82,10 +70,10 @@ func runUnitTest(tf *pipeline.Torresmofile, target string, verbose bool) error {
 		return fmt.Errorf("target %q not found in Torresmofile\nAvailable targets: %s", target, strings.Join(names, ", "))
 	}
 
-	return runPipelineTarget(tf, target, verbose)
+	return runPipelineTarget(tf, target, verbose, provider)
 }
 
-func runPipelineTarget(tf *pipeline.Torresmofile, target string, verbose bool) error {
+func runPipelineTarget(tf *pipeline.Torresmofile, target string, verbose bool, provider pipeline.ClusterProvider) error {
 	fmt.Println("🐷 Torresmo Pipeline")
 	fmt.Printf("Running target: %s\n", target)
 
@@ -107,6 +95,7 @@ func runPipelineTarget(tf *pipeline.Torresmofile, target string, verbose bool) e
 		Target:   target,
 		Verbose:  verbose,
 		Parallel: true,
+		Cluster:  provider,
 	})
 	if err != nil {
 		return fmt.Errorf("test run failed: %w", err)
@@ -118,10 +107,10 @@ func runPipelineTarget(tf *pipeline.Torresmofile, target string, verbose bool) e
 
 func init() {
 	testCmd.Flags().Bool("integration", false, "run integration tests")
-	testCmd.Flags().String("cluster", "", "cluster for integration tests")
+	testCmd.Flags().String("cluster", "", "cluster for targets that need one (default: active cluster, else an ephemeral one)")
 	testCmd.Flags().String("target", "", "pipeline target to run (default: \"test\" or \"integration-test\")")
 	testCmd.Flags().String("file", "Torresmofile", "path to Torresmofile")
-	testCmd.Flags().Bool("keep", false, "keep ephemeral cluster after tests")
+	testCmd.Flags().Bool("keep", false, "keep the ephemeral cluster created for targets that need one")
 	testCmd.Flags().Bool("verbose", false, "verbose output")
 	testCmd.Flags().String("report", "", "report format (e.g. \"junit\")")
 	testCmd.Flags().String("output", "", "report output file")

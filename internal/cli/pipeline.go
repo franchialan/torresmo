@@ -29,6 +29,10 @@ var pipelineRunCmd = &cobra.Command{
 		target, _ := cmd.Flags().GetString("target")
 		verbose, _ := cmd.Flags().GetBool("verbose")
 		noParallel, _ := cmd.Flags().GetBool("no-parallel")
+		clusterFlag, _ := cmd.Flags().GetString("cluster")
+		keep, _ := cmd.Flags().GetBool("keep")
+		provider := &pipelineCluster{requested: clusterFlag, keep: keep}
+		defer provider.Cleanup()
 
 		tf, err := loadTorresmofile(file)
 		if err != nil {
@@ -68,6 +72,7 @@ var pipelineRunCmd = &cobra.Command{
 			Target:   target,
 			Verbose:  verbose,
 			Parallel: !noParallel,
+			Cluster:  provider,
 		})
 		if err != nil {
 			return fmt.Errorf("pipeline run failed: %w", err)
@@ -176,7 +181,7 @@ var pipelineCacheClearCmd = &cobra.Command{
 // loadTorresmofile resolves and parses a Torresmofile from the given path.
 func loadTorresmofile(file string) (*pipeline.Torresmofile, error) {
 	if _, err := os.Stat(file); os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "Hint: Create a Torresmofile to define your pipeline targets.\nSee: https://torresmo.dev/docs/pipeline\n")
+		fmt.Fprintf(os.Stderr, "Hint: Create a Torresmofile to define your pipeline targets.\nSee: https://github.com/franchialan/torresmo/blob/main/docs/torresmofile.md\n")
 		return nil, fmt.Errorf("torresmofile not found at %q", file)
 	}
 	tf, err := pipeline.ParseFile(file)
@@ -248,6 +253,8 @@ func init() {
 	pipelineRunCmd.Flags().Bool("verbose", false, "verbose output")
 	pipelineRunCmd.Flags().String("file", "Torresmofile", "path to Torresmofile")
 	pipelineRunCmd.Flags().Bool("no-parallel", false, "disable parallel execution")
+	pipelineRunCmd.Flags().String("cluster", "", "cluster for targets with needs_cluster/addons (default: active cluster, else an ephemeral one)")
+	pipelineRunCmd.Flags().Bool("keep", false, "keep the ephemeral cluster created for targets that need one")
 
 	pipelineListCmd.Flags().String("file", "Torresmofile", "path to Torresmofile")
 
