@@ -8,6 +8,12 @@
 #   ./torresmo.sh down    remove the environment, leaving nothing behind
 #   ./torresmo.sh all     check, up, test and down (KEEP=1 keeps the environment)
 #
+#   ./torresmo.sh deploy     build the image and run the API inside the environment
+#   ./torresmo.sh undeploy   remove the API from the environment
+#   ./torresmo.sh dashboard  open the Torresmo dashboard (--web for the browser)
+#   ./torresmo.sh workflow   run .github/workflows/ci.yml locally with act
+#   ./torresmo.sh pipeline   run the Torresmofile pipeline (unit, then integration)
+#
 # Settings (environment variables):
 #   TORRESMO          torresmo binary (default: torresmo)
 #   TASKS_API_TOKEN   API token stored in Vault (default: local-dev-token)
@@ -213,8 +219,10 @@ run_child() {
 }
 
 # start_proxy exposes the services on localhost and exports the variables the
-# API reads (see config.go), from the KEY=value lines of `proxy --env`.
+# API reads (see config.go), from the KEY=value lines of `proxy --env`. It
+# waits for the four dependencies, or for $1 services.
 start_proxy() {
+	local want=${1:-${#PORTS[@]}}
 	cluster_exists || fail "the environment is not running: ./torresmo.sh up"
 	install_traps
 	WORK_DIR=$(mktemp -d)
@@ -224,7 +232,7 @@ start_proxy() {
 	PROXY_PID=$!
 
 	local deadline=$((SECONDS + 60))
-	until [[ $(grep -c '_PORT=' "$out") -ge ${#PORTS[@]} ]]; do
+	until [[ $(grep -c '_PORT=' "$out") -ge $want ]]; do
 		if ! kill -0 "$PROXY_PID" 2>/dev/null; then
 			cat "$errs" >&2
 			fail "torresmo proxy exited"
@@ -293,6 +301,99 @@ test_() {
 	run_child go test "${args[@]}" ./...
 }
 
+# --- inside the environment ----------------------------------------------------
+
+APP=tasks-api
+IMAGE=tasks-api:dev
+
+# pod_phases prints "<pod> <status>" for the API's pods.
+pod_phases() {
+	"$TORRESMO" get pods --cluster "$CLUSTER" 2>/dev/null | awk -v app="$APP-" 'index($2, app) == 1 {print $2, $4}'
+}
+
+deploy() {
+	cluster_exists || fail "the environment is not running: ./torresmo.sh up"
+	step "Building the image $IMAGE"
+	docker build --quiet -t "$IMAGE" . >/dev/null || fail "docker build failed (run: docker build -t $IMAGE .)"
+	ok "built $IMAGE; pods use the local image, no registry needed"
+
+	step "Deploying $APP"
+	# The tag does not change between builds, so the deployment is recreated
+	# to start pods from the new image. (A manifest with a new image or env
+	# would be rolled out by `torresmo apply` alone.)
+	"$TORRESMO" delete deployment "$APP" --cluster "$CLUSTER" >/dev/null 2>&1 || true
+	"$TORRESMO" apply --cluster "$CLUSTER" -f k8s/tasks-api.yaml >/dev/null || fail "torresmo apply failed"
+
+	local deadline=$((SECONDS + READY_TIMEOUT)) phases running
+	while :; do
+		phases=$(pod_phases)
+		running=$(grep -c ' Running$' <<<"$phases" || true)
+		if grep -qE ' (Failed|Succeeded)$' <<<"$phases"; then
+			local pod
+			pod=$(awk '$2 != "Running" {print $1; exit}' <<<"$phases")
+			"$TORRESMO" logs --cluster "$CLUSTER" "$pod" --tail 20 >&2 || true
+			fail "pod $pod stopped (logs above)"
+		fi
+		if ((running >= 2)) && all_listening "$phases"; then break; fi
+		((SECONDS < deadline)) || fail "the pods did not start within ${READY_TIMEOUT}s: $(tr '\n' ' ' <<<"$phases")"
+		sleep 2
+	done
+	ok "2 replicas running: $(awk '{print $1}' <<<"$phases" | tr '\n' ' ')"
+
+	start_proxy 5
+	local port=${TASKS_API_PORT:-}
+	[[ -n "$port" ]] || fail "the proxy did not expose $APP"
+	if curl -fsS --max-time 5 "http://127.0.0.1:$port/healthz" >/dev/null; then
+		ok "http://127.0.0.1:$port/healthz answered from inside the environment"
+	else
+		fail "the deployed API did not answer on http://127.0.0.1:$port/healthz"
+	fi
+	stop_proxy
+
+	step "Done"
+	cat <<NEXT
+  Look at it:   ./torresmo.sh dashboard          (pods, services, events, logs; --web for the browser)
+  Logs:         torresmo logs --cluster $CLUSTER -f $(awk 'NR == 1 {print $1}' <<<"$phases")
+  Reach it:     torresmo proxy --auto --cluster $CLUSTER   then   curl 127.0.0.1:$port/healthz
+NEXT
+}
+
+# all_listening reports whether every pod's log shows the server listening.
+all_listening() {
+	local pod _
+	while read -r pod _; do
+		grep -q "listening on" <<<"$("$TORRESMO" logs --cluster "$CLUSTER" "$pod" 2>/dev/null)" || return 1
+	done <<<"$1"
+}
+
+undeploy() {
+	step "Removing $APP from the environment"
+	local what
+	for what in deployment service; do
+		if "$TORRESMO" delete "$what" "$APP" --cluster "$CLUSTER" >/dev/null 2>&1; then ok "$what $APP removed"; else ok "no $what $APP"; fi
+	done
+}
+
+dashboard() {
+	cluster_exists || fail "the environment is not running: ./torresmo.sh up"
+	exec "$TORRESMO" dashboard --cluster "$CLUSTER" "$@"
+}
+
+# --- CI locally ------------------------------------------------------------------
+
+workflow() {
+	cluster_exists || fail "the environment is not running: ./torresmo.sh up"
+	command -v act >/dev/null || warn "act is not installed; Torresmo runs it in a container (faster: brew install act)"
+	step "Running .github/workflows/ci.yml with act; jobs join the environment's network"
+	"$TORRESMO" workflow run ci.yml --cluster "$CLUSTER"
+}
+
+pipeline() {
+	cluster_exists || fail "the environment is not running: ./torresmo.sh up"
+	step "Running the Torresmofile pipeline against the environment"
+	"$TORRESMO" pipeline run --cluster "$CLUSTER"
+}
+
 # --- down --------------------------------------------------------------------
 
 down() {
@@ -324,7 +425,7 @@ all() {
 	return "$status"
 }
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
 check) check ;;
@@ -333,6 +434,14 @@ run) run ;;
 test) test_ ;;
 down) down ;;
 all) all ;;
+deploy) deploy ;;
+undeploy) undeploy ;;
+dashboard)
+	shift
+	dashboard "$@"
+	;;
+workflow) workflow ;;
+pipeline) pipeline ;;
 -h | --help | help | '') usage ;;
 *)
 	usage

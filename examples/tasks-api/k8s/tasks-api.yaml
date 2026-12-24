@@ -1,0 +1,54 @@
+# tasks-api running inside the environment (./torresmo.sh deploy).
+# The pods reach the services by name; the Service maps port 8090 to the
+# pods' 8080 (Torresmo serves remapped ports with a small relay).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tasks-api
+  namespace: default
+spec:
+  replicas: 2
+  template:
+    metadata:
+      labels:
+        app: tasks-api
+    spec:
+      containers:
+        - name: tasks-api
+          image: tasks-api:dev # built locally by ./torresmo.sh deploy; no registry needed
+          ports:
+            - containerPort: 8080
+          env:
+            - name: LISTEN_ADDR
+              value: ":8080"
+            - name: DATABASE_URL
+              value: postgres://tasks:tasks@postgres.default:5432/tasks?sslmode=disable
+            - name: REDIS_ADDR
+              value: redis.default:6379
+            - name: AWS_ENDPOINT_URL
+              value: http://localstack.default:4566
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ACCESS_KEY_ID
+              value: test
+            - name: AWS_SECRET_ACCESS_KEY
+              value: test
+            - name: S3_BUCKET
+              value: tasks-attachments
+            - name: VAULT_ADDR
+              value: http://vault.default:8200
+            - name: VAULT_TOKEN
+              value: root
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tasks-api
+  namespace: default
+spec:
+  selector:
+    app: tasks-api
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8080
