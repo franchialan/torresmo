@@ -300,3 +300,23 @@ func listPhase(t *testing.T, reg *Registry, name string) string {
 	t.Fatalf("addon %q not listed", name)
 	return ""
 }
+
+func TestRemovingAHalfRemovedAddonSucceeds(t *testing.T) {
+	reg, orch, store := setupAddonTest(t)
+	reg.Register(newFakeAddon("cache", orch, store))
+	ctx := context.Background()
+	if err := reg.Install(ctx, "cache", InstallOptions{ClusterName: "test", Namespace: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := orch.DeleteService(ctx, "test", "default", "cache"); err != nil {
+		t.Fatal(err)
+	}
+
+	b := NewBaseAddon(orch, store)
+	if err := b.RemovePodAndService(ctx, UninstallOptions{ClusterName: "test", Namespace: "default"}, "cache", "cache-0"); err != nil {
+		t.Errorf("removing an addon whose service is already gone: %v", err)
+	}
+	if _, err := orch.GetPod(ctx, "test", "default", "cache-0"); err == nil {
+		t.Error("the pod must be removed")
+	}
+}

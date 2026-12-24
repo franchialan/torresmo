@@ -3,6 +3,8 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,6 +148,7 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 	labels["torresmo.dev/cluster"] = clusterName
 	labels["torresmo.dev/namespace"] = namespace
 	labels["torresmo.dev/pod"] = pod.Name
+	labels[labelSpecHash] = podSpecHash(pod)
 
 	// Ports are not published on the host: `torresmo proxy` reaches pods
 	// through the environment network.
@@ -201,6 +204,46 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 
 	o.refreshServiceEndpoints(ctx, clusterName)
 	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Started", fmt.Sprintf("Pod started with IP %s", podIP))
+	return nil
+}
+
+// labelSpecHash records what a pod was created from, so re-applying an
+// unchanged pod can be a no-op.
+const labelSpecHash = "torresmo.dev/spec-hash"
+
+func podSpecHash(pod *v1.Pod) string {
+	data, _ := json.Marshal(struct {
+		Labels map[string]string `json:"labels"`
+		Spec   v1.PodSpec        `json:"spec"`
+	}{pod.Labels, pod.Spec})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
+}
+
+// ApplyPod creates a pod, or brings an existing one in line with the
+// manifest: an unchanged pod whose container exists is left alone; otherwise
+// the pod is recreated (a container's spec cannot change in place).
+func (o *Orchestrator) ApplyPod(ctx context.Context, clusterName string, pod *v1.Pod) error {
+	namespace := pod.Namespace
+	if namespace == "" {
+		namespace = "default"
+	}
+	existing, err := o.store.GetPod(ctx, clusterName, namespace, pod.Name)
+	if err != nil {
+		return o.CreatePod(ctx, clusterName, pod)
+	}
+	if existing.ContainerID != "" {
+		if d, err := o.runtime.InspectContainer(ctx, existing.ContainerID); err == nil && d.Labels[labelSpecHash] == podSpecHash(pod) {
+			return nil
+		}
+	}
+	if err := o.DeletePod(ctx, clusterName, namespace, pod.Name); err != nil {
+		return fmt.Errorf("replacing pod %q: %w", pod.Name, err)
+	}
+	if err := o.CreatePod(ctx, clusterName, pod); err != nil {
+		return err
+	}
+	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Replaced", "Pod recreated from a changed manifest")
 	return nil
 }
 
@@ -303,6 +346,17 @@ func (o *Orchestrator) ApplyDeployment(ctx context.Context, clusterName string, 
 	now := time.Now().Unix()
 	existing, err := o.store.GetDeployment(ctx, clusterName, namespace, dep.Name)
 	if err == nil {
+		// A changed pod template (image, command, env, ports) or selector
+		// replaces the pods; otherwise only the replica count is reconciled.
+		// Pods are replaced all at once: a local environment needs no rolling update.
+		rolled := 0
+		if existing.Template != string(templateJSON) || existing.Selector != string(selectorJSON) {
+			n, err := o.deleteDeploymentPods(ctx, clusterName, namespace, dep.Name)
+			if err != nil {
+				return fmt.Errorf("replacing the pods of deployment %q: %w", dep.Name, err)
+			}
+			rolled = n
+		}
 		existing.Replicas = replicas
 		existing.Template = string(templateJSON)
 		existing.Labels = string(labelsJSON)
@@ -317,7 +371,11 @@ func (o *Orchestrator) ApplyDeployment(ctx context.Context, clusterName string, 
 			return fmt.Errorf("reconciling pods: %w", err)
 		}
 
-		o.emitEvent(ctx, clusterName, namespace, "Deployment", dep.Name, "Normal", "Updated", fmt.Sprintf("Deployment %q updated to %d replicas", dep.Name, replicas))
+		msg := fmt.Sprintf("Deployment %q updated to %d replicas", dep.Name, replicas)
+		if rolled > 0 {
+			msg = fmt.Sprintf("Deployment %q updated: its pod template changed, %d pods replaced with %d", dep.Name, rolled, replicas)
+		}
+		o.emitEvent(ctx, clusterName, namespace, "Deployment", dep.Name, "Normal", "Updated", msg)
 		return nil
 	}
 
@@ -451,18 +509,14 @@ func (o *Orchestrator) ListDeployments(ctx context.Context, clusterName, namespa
 	return o.store.ListDeployments(ctx, clusterName, namespace)
 }
 
+// DeleteDeployment removes a deployment and its pods. If a pod cannot be
+// removed the deployment is kept, so the command can be retried.
 func (o *Orchestrator) DeleteDeployment(ctx context.Context, clusterName, namespace, name string) error {
-	allPods, err := o.store.ListPods(ctx, clusterName, namespace)
-	if err != nil {
-		return fmt.Errorf("listing pods for deployment: %w", err)
+	if _, err := o.store.GetDeployment(ctx, clusterName, namespace, name); err != nil {
+		return fmt.Errorf("deployment %q: %w", name, ErrNotFound)
 	}
-
-	for _, p := range allPods {
-		var podLabels map[string]string
-		_ = json.Unmarshal([]byte(p.Labels), &podLabels)
-		if podLabels["torresmo.dev/deployment"] == name {
-			_ = o.DeletePod(ctx, clusterName, namespace, p.Name)
-		}
+	if _, err := o.deleteDeploymentPods(ctx, clusterName, namespace, name); err != nil {
+		return err
 	}
 
 	if err := o.store.DeleteDeployment(ctx, clusterName, namespace, name); err != nil {
@@ -471,6 +525,29 @@ func (o *Orchestrator) DeleteDeployment(ctx context.Context, clusterName, namesp
 
 	o.emitEvent(ctx, clusterName, namespace, "Deployment", name, "Normal", "Deleted", fmt.Sprintf("Deployment %q deleted", name))
 	return nil
+}
+
+// deleteDeploymentPods removes every pod of a deployment and returns how many.
+func (o *Orchestrator) deleteDeploymentPods(ctx context.Context, clusterName, namespace, name string) (int, error) {
+	pods, err := o.store.ListPods(ctx, clusterName, namespace)
+	if err != nil {
+		return 0, fmt.Errorf("listing pods for deployment: %w", err)
+	}
+	var errs []error
+	n := 0
+	for _, p := range pods {
+		var podLabels map[string]string
+		_ = json.Unmarshal([]byte(p.Labels), &podLabels)
+		if podLabels["torresmo.dev/deployment"] != name {
+			continue
+		}
+		if err := o.DeletePod(ctx, clusterName, namespace, p.Name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }
 
 // --- Service methods ---
@@ -544,6 +621,9 @@ func (o *Orchestrator) ListServices(ctx context.Context, clusterName, namespace 
 }
 
 func (o *Orchestrator) DeleteService(ctx context.Context, clusterName, namespace, name string) error {
+	if _, err := o.store.GetService(ctx, clusterName, namespace, name); err != nil {
+		return fmt.Errorf("service %q: %w", name, ErrNotFound)
+	}
 	if err := o.removeServiceRelay(ctx, clusterName, namespace, name); err != nil {
 		return err
 	}
@@ -598,7 +678,7 @@ func (o *Orchestrator) ApplyManifest(ctx context.Context, clusterName string, da
 		if err := yaml.Unmarshal(data, &pod); err != nil {
 			return fmt.Errorf("parsing Pod manifest: %w", err)
 		}
-		return o.CreatePod(ctx, clusterName, &pod)
+		return o.ApplyPod(ctx, clusterName, &pod)
 
 	case "Deployment":
 		var dep v1.Deployment
