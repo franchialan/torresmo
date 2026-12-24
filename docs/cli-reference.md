@@ -438,7 +438,7 @@ torresmo dev start --pod <name> --sync <local:remote> [flags]
 |------|-------------|
 | `--pod <name>` | Pod to sync with |
 | `--sync <local:remote>` | Local and remote paths to sync (e.g. `./src:/app/src`) |
-| `--command <cmd>` | Command to run on file changes |
+| `--command <cmd>` | Command to run in the pod. It keeps running (e.g. a server) and is stopped and started again after each sync |
 | `-n <namespace>` | Target namespace |
 | `--cluster <name>` | Target cluster |
 
@@ -448,11 +448,7 @@ torresmo dev start --pod my-api --sync ./src:/app/src --command "go run ."
 
 ### `torresmo dev stop`
 
-Stop the current development session.
-
-```bash
-torresmo dev stop
-```
+A dev session runs in the foreground: stop it with **Ctrl+C** in the terminal running `torresmo dev start`. This also stops the command it started in the pod. `torresmo dev stop` only prints this reminder.
 
 ### `torresmo dashboard`
 
