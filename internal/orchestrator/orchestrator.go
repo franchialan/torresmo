@@ -435,7 +435,7 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 func (o *Orchestrator) deletePodInNode(ctx context.Context, pod *storage.PodRecord, nodeContainerID string) error {
 	name := nodeContainerName(pod)
 	_, _ = o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "stop", name}, runtime.ExecOptions{})
-	res, err := o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "rm", "-f", name}, runtime.ExecOptions{})
+	res, err := o.runtime.ExecInContainer(ctx, nodeContainerID, []string{"docker", "rm", "-f", "-v", name}, runtime.ExecOptions{})
 	switch {
 	case err != nil:
 		if isNoSuchContainer(err.Error()) {
