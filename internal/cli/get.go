@@ -196,7 +196,7 @@ var getServicesCmd = &cobra.Command{
 					s.Namespace,
 					s.Name,
 					s.Type,
-					s.ClusterIP,
+					clusterIPOrNone(s.ClusterIP),
 					formatServicePorts(s.Ports),
 					formatAge(s.CreatedAt),
 				)
@@ -207,7 +207,7 @@ var getServicesCmd = &cobra.Command{
 				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 					s.Name,
 					s.Type,
-					s.ClusterIP,
+					clusterIPOrNone(s.ClusterIP),
 					formatServicePorts(s.Ports),
 					formatAge(s.CreatedAt),
 				)
@@ -400,4 +400,11 @@ func formatAgeTime(t time.Time) string {
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
+}
+
+func clusterIPOrNone(ip string) string {
+	if ip == "" {
+		return "<none>"
+	}
+	return ip
 }

@@ -50,32 +50,47 @@ func PodEndpoint(ctx context.Context, nodes NodeLookup, pod *storage.PodRecord, 
 		return Endpoint{}, fmt.Errorf("invalid port %d", port)
 	}
 
-	var labels map[string]string
-	_ = json.Unmarshal([]byte(pod.Labels), &labels)
-
-	if labels["torresmo.dev/dind"] != "true" {
-		if pod.PodIP == "" {
-			return Endpoint{}, fmt.Errorf("pod %q has no IP address (phase: %s)", pod.Name, pod.Phase)
+	if isDinDPod(pod) {
+		exposed := podPorts(pod)
+		if !containsInt(exposed, port) {
+			if len(exposed) == 0 {
+				return Endpoint{}, fmt.Errorf("pod %q does not declare any ports; only declared ports can be forwarded", pod.Name)
+			}
+			return Endpoint{}, fmt.Errorf("pod %q does not declare port %d (declared: %s)", pod.Name, port, joinInts(exposed))
 		}
-		return Endpoint{Host: pod.PodIP, Port: port}, nil
 	}
 
-	exposed := podPorts(pod)
-	if !containsInt(exposed, port) {
-		if len(exposed) == 0 {
-			return Endpoint{}, fmt.Errorf("pod %q does not declare any ports; only declared ports can be forwarded", pod.Name)
+	host, err := PodHost(ctx, nodes, pod)
+	if err != nil {
+		return Endpoint{}, err
+	}
+	return Endpoint{Host: host, Port: port}, nil
+}
+
+// PodHost returns the IP, reachable from the cluster network, at which the
+// pod's declared ports are served: the node address for DinD pods, the pod IP otherwise.
+func PodHost(ctx context.Context, nodes NodeLookup, pod *storage.PodRecord) (string, error) {
+	if !isDinDPod(pod) {
+		if pod.PodIP == "" {
+			return "", fmt.Errorf("pod %q has no IP address (phase: %s)", pod.Name, pod.Phase)
 		}
-		return Endpoint{}, fmt.Errorf("pod %q does not declare port %d (declared: %s)", pod.Name, port, joinInts(exposed))
+		return pod.PodIP, nil
 	}
 
 	node, err := nodes.GetNode(ctx, pod.ClusterName, pod.Node)
 	if err != nil {
-		return Endpoint{}, fmt.Errorf("looking up node %q of pod %q: %w", pod.Node, pod.Name, err)
+		return "", fmt.Errorf("looking up node %q of pod %q: %w", pod.Node, pod.Name, err)
 	}
 	if node.Address == "" {
-		return Endpoint{}, fmt.Errorf("node %q has no address", node.Name)
+		return "", fmt.Errorf("node %q has no address", node.Name)
 	}
-	return Endpoint{Host: node.Address, Port: port}, nil
+	return node.Address, nil
+}
+
+func isDinDPod(pod *storage.PodRecord) bool {
+	var labels map[string]string
+	_ = json.Unmarshal([]byte(pod.Labels), &labels)
+	return labels["torresmo.dev/dind"] == "true"
 }
 
 // SelectServicePod picks the pod backing a service, preferring running pods.

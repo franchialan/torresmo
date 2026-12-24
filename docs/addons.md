@@ -2,7 +2,9 @@
 
 Addons are pre-configured, production-grade services that you can install into any torresmo cluster with a single command. Instead of writing Dockerfiles, Helm charts, or Kubernetes manifests, you run `torresmo addon install <name>` and get a fully configured service — ready for your application to connect to.
 
-Each addon creates a **Pod** and a **ClusterIP Service** inside your cluster. The service provides a stable DNS name (`<addon>.<namespace>`) that your applications use to connect, regardless of pod restarts or rescheduling.
+Each addon creates a **Pod** and a **ClusterIP Service** inside your cluster. Pods in the cluster reach the service by name: `<addon>.<namespace>` (for example `redis.default:6379`) from any namespace, or just `<addon>` from the same namespace. The names follow the pod when it is recreated or rescheduled. To connect from your machine, use [`torresmo proxy`](cli-reference.md#torresmo-proxy).
+
+> **How service names work:** torresmo keeps a managed section in each pod's `/etc/hosts`, updated whenever pods or services change. Two consequences: names resolve only inside images that have a shell (`sh`), so distroless/scratch images won't see them; and clients must connect to the service's `targetPort`, because port remapping (`port` ≠ `targetPort`) is not supported. torresmo emits a `PortRemapUnsupported` warning event when a service uses it. All built-in addons use the same value for both.
 
 Torresmo ships with **13 built-in addons** covering databases, caching, messaging, monitoring, tracing, cloud emulation, secrets management, and infrastructure. You can also create and install **community addons** using a simple YAML manifest format.
 

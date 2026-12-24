@@ -291,8 +291,9 @@ func TestApplyService(t *testing.T) {
 	if rec.Type != "ClusterIP" {
 		t.Errorf("service type = %q, want ClusterIP", rec.Type)
 	}
-	if !strings.HasPrefix(rec.ClusterIP, "10.244.0.") {
-		t.Errorf("service ClusterIP = %q, want 10.244.0.x prefix", rec.ClusterIP)
+	// No pod matches app=web, so there is nothing to resolve to.
+	if rec.ClusterIP != "" {
+		t.Errorf("service ClusterIP = %q, want empty for a service without backing pods", rec.ClusterIP)
 	}
 }
 

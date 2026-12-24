@@ -55,10 +55,10 @@ Pods (4)
 
 Services (4)
   NAMESPACE  NAME        TYPE       CLUSTER-IP    PORT(S)
-  default    redis       ClusterIP  10.244.0.11   6379
-  default    postgres    ClusterIP  10.244.0.12   5432
-  default    prometheus  ClusterIP  10.244.0.13   9090
-  default    grafana     ClusterIP  10.244.0.14   3000
+  default    redis       ClusterIP  10.244.0.3    6379
+  default    postgres    ClusterIP  10.244.0.4    5432
+  default    prometheus  ClusterIP  10.244.0.3    9090
+  default    grafana     ClusterIP  10.244.0.4    3000
 ```
 
 ---
@@ -123,7 +123,7 @@ Lists all services in the cluster.
 | Namespace | Service namespace |
 | Name | Service name |
 | Type | ClusterIP, NodePort, etc. |
-| Cluster IP | Internal IP |
+| Cluster IP | Address the service resolves to (the node serving its pod); empty when no pod backs the service |
 | Ports | Exposed ports |
 
 ### Addons Table

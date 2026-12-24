@@ -1,6 +1,9 @@
 package network
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -119,5 +122,100 @@ func TestAllocateServiceIPInvalidCIDR(t *testing.T) {
 	_, err := AllocateServiceIP("not-a-cidr", 0)
 	if err == nil {
 		t.Fatal("expected error for invalid CIDR, got nil")
+	}
+}
+
+func TestBuildHostsBlock(t *testing.T) {
+	entries := []DNSEntry{
+		{ServiceName: "redis", Namespace: "default", ClusterIP: "10.244.0.3"},
+		{ServiceName: "api", Namespace: "default", ClusterIP: "10.244.0.4"},
+		{ServiceName: "db", Namespace: "data", ClusterIP: "10.244.0.5"},
+	}
+	want := "# BEGIN torresmo services\n" +
+		"10.244.0.5\tdb.data.svc.torresmo.local db.data.svc db.data\n" +
+		"10.244.0.4\tapi.default.svc.torresmo.local api.default.svc api.default api\n" +
+		"10.244.0.3\tredis.default.svc.torresmo.local redis.default.svc redis.default redis\n" +
+		"# END torresmo services\n"
+	if got := BuildHostsBlock(entries, "default"); got != want {
+		t.Errorf("BuildHostsBlock =\n%s\nwant\n%s", got, want)
+	}
+	if got := BuildHostsBlock(nil, "default"); got != "" {
+		t.Errorf("BuildHostsBlock(nil) = %q, want empty", got)
+	}
+}
+
+func runHostsUpdate(t *testing.T, path, block string) {
+	t.Helper()
+	cmd := hostsUpdateCommand(block, path)
+	out, err := exec.Command(cmd[0], cmd[1:]...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("hosts update failed: %v: %s", err, out)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestHostsUpdateIsIdempotentAndPreservesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	original := "127.0.0.1\tlocalhost\n172.17.0.3\tabc123\n"
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	block := BuildHostsBlock([]DNSEntry{{ServiceName: "redis", Namespace: "default", ClusterIP: "10.244.0.3"}}, "default")
+
+	runHostsUpdate(t, path, block)
+	runHostsUpdate(t, path, block)
+
+	if got := readFile(t, path); got != original+block {
+		t.Errorf("after two updates:\n%q\nwant\n%q", got, original+block)
+	}
+
+	updated := BuildHostsBlock([]DNSEntry{{ServiceName: "redis", Namespace: "default", ClusterIP: "10.244.0.9"}}, "default")
+	runHostsUpdate(t, path, updated)
+	if got := readFile(t, path); got != original+updated {
+		t.Errorf("after endpoint change:\n%q\nwant\n%q", got, original+updated)
+	}
+
+	runHostsUpdate(t, path, "")
+	if got := readFile(t, path); got != original {
+		t.Errorf("empty block should remove the section:\n%q\nwant\n%q", got, original)
+	}
+}
+
+func TestHostsUpdateHandlesMissingTrailingNewline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(path, []byte("127.0.0.1\tlocalhost"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	block := BuildHostsBlock([]DNSEntry{{ServiceName: "redis", Namespace: "default", ClusterIP: "10.244.0.3"}}, "default")
+	runHostsUpdate(t, path, block)
+	if got, want := readFile(t, path), "127.0.0.1\tlocalhost\n"+block; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestHostsUpdateDoesNotEvaluateBlock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hosts")
+	marker := filepath.Join(dir, "pwned")
+	if err := os.WriteFile(path, []byte("127.0.0.1\tlocalhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hostile := "1.2.3.4\tx $(touch " + marker + ") `touch " + marker + "` '; touch " + marker + "; '\n"
+
+	runHostsUpdate(t, path, hostile)
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("block content was executed by the shell")
+	}
+	if got := readFile(t, path); !strings.HasSuffix(got, hostile) {
+		t.Errorf("block not written verbatim: %q", got)
 	}
 }
