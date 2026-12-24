@@ -53,7 +53,7 @@ func (e *env) populate(t *testing.T, name string) {
 			t.Fatal(err)
 		}
 	}
-	must(e.clusters.CreateCluster(e.ctx, name, 2, "standard", ""))
+	must(e.clusters.CreateCluster(e.ctx, name, "standard", ""))
 	must(e.addons.Install(e.ctx, "redis", addon.InstallOptions{ClusterName: name, Namespace: "cache", Config: map[string]string{"maxmemory": "64mb"}}))
 	must(e.orch.ApplyDeployment(e.ctx, name, &v1.Deployment{
 		TypeMeta:   v1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
@@ -182,8 +182,8 @@ func TestRestoreIntoANewCluster(t *testing.T) {
 		t.Error("the missing cluster should have been created")
 	}
 	c, err := e.clusters.GetCluster(e.ctx, "copy")
-	if err != nil || c.Nodes != 2 {
-		t.Fatalf("cluster = %+v %v, want 2 nodes like the original", c, err)
+	if err != nil || c.Profile != "standard" {
+		t.Fatalf("cluster = %+v %v, want the original's profile", c, err)
 	}
 	if n := countPods(t, e, "copy", ""); n != 4 {
 		t.Errorf("pods in copy = %d, want 4 (redis, 2 api, worker)", n)

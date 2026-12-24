@@ -55,7 +55,6 @@ type ContainerConfig struct {
 	// Endpoints holds per-network options (aliases, fixed IP), keyed by a name in Networks.
 	Endpoints  map[string]EndpointOptions
 	ExtraHosts []string // "name:ip" entries added to /etc/hosts
-	Privileged bool
 	CPULimit   float64
 	MemLimit   int64
 }

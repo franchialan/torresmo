@@ -36,9 +36,6 @@ func TestGet(t *testing.T) {
 		if tmpl.Description == "" {
 			t.Errorf("Get(%q).Description is empty", name)
 		}
-		if tmpl.Nodes <= 0 {
-			t.Errorf("Get(%q).Nodes = %d, want > 0", name, tmpl.Nodes)
-		}
 		if tmpl.Profile == "" {
 			t.Errorf("Get(%q).Profile is empty", name)
 		}
@@ -73,18 +70,8 @@ func TestToClusterConfig(t *testing.T) {
 		t.Errorf("Profile = %q, want %q", cluster.Spec.Profile, tmpl.Profile)
 	}
 
-	// go-api has 3 nodes: 1 control-plane + 2 workers
-	if len(cluster.Spec.Nodes) != 2 {
-		t.Fatalf("got %d node specs, want 2 (control-plane + worker)", len(cluster.Spec.Nodes))
-	}
-	if cluster.Spec.Nodes[0].Role != "control-plane" {
-		t.Errorf("first node role = %q, want control-plane", cluster.Spec.Nodes[0].Role)
-	}
-	if cluster.Spec.Nodes[1].Role != "worker" {
-		t.Errorf("second node role = %q, want worker", cluster.Spec.Nodes[1].Role)
-	}
-	if cluster.Spec.Nodes[1].Count != 2 {
-		t.Errorf("worker count = %d, want 2", cluster.Spec.Nodes[1].Count)
+	if len(cluster.Spec.Nodes) != 0 {
+		t.Errorf("node specs = %v; nodes are not used since v0.9", cluster.Spec.Nodes)
 	}
 
 	if len(cluster.Spec.Addons) != len(tmpl.Addons) {
@@ -105,14 +92,6 @@ func TestToClusterConfigMinimal(t *testing.T) {
 
 	cluster := tmpl.ToClusterConfig("mini")
 
-	// minimal has 1 node: only control-plane, no worker spec
-	if len(cluster.Spec.Nodes) != 1 {
-		t.Fatalf("got %d node specs, want 1 (control-plane only)", len(cluster.Spec.Nodes))
-	}
-	if cluster.Spec.Nodes[0].Role != "control-plane" {
-		t.Errorf("node role = %q, want control-plane", cluster.Spec.Nodes[0].Role)
-	}
-
 	// minimal has no addons
 	if len(cluster.Spec.Addons) != 0 {
 		t.Errorf("got %d addons, want 0", len(cluster.Spec.Addons))
@@ -129,7 +108,6 @@ func TestSaveAndGetCustom(t *testing.T) {
 	custom := Template{
 		Name:        "my-custom",
 		Description: "Custom template for testing",
-		Nodes:       2,
 		Profile:     "heavy",
 		Addons:      []string{"redis"},
 	}
@@ -153,8 +131,5 @@ func TestSaveAndGetCustom(t *testing.T) {
 	}
 	if got.Profile != custom.Profile {
 		t.Errorf("Profile = %q, want %q", got.Profile, custom.Profile)
-	}
-	if got.Nodes != custom.Nodes {
-		t.Errorf("Nodes = %d, want %d", got.Nodes, custom.Nodes)
 	}
 }

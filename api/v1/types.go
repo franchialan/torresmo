@@ -22,7 +22,9 @@ type Cluster struct {
 }
 
 type ClusterSpec struct {
-	Nodes      []NodeSpec     `yaml:"nodes" json:"nodes"`
+	// Nodes is ignored since v0.9 (pods run directly on the container runtime);
+	// it is still accepted so older files keep loading.
+	Nodes      []NodeSpec     `yaml:"nodes,omitempty" json:"nodes,omitempty"`
 	Runtime    string         `yaml:"runtime,omitempty" json:"runtime,omitempty"`
 	Profile    string         `yaml:"profile,omitempty" json:"profile,omitempty"`
 	Networking NetworkingSpec `yaml:"networking,omitempty" json:"networking,omitempty"`

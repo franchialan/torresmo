@@ -133,6 +133,9 @@ accepted in v0.9 and ignored with a warning ("nodes are not used since v0.9").
 `get nodes` shows one virtual node, `local`, so scripts don't break. Both are
 removed before v1.0.
 
+Profiles (`light`, `standard`, `heavy`) limited the CPU and memory of each
+node, shared by its pods; they now limit each pod.
+
 ### 4.7 Volumes and data
 
 Pod volumes become **named volumes** (`torresmo-<cluster>_<ns>_<pod>_<name>`,

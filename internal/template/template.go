@@ -14,7 +14,6 @@ import (
 type Template struct {
 	Name        string   `yaml:"name"`
 	Description string   `yaml:"description"`
-	Nodes       int      `yaml:"nodes"`
 	Profile     string   `yaml:"profile"`
 	Addons      []string `yaml:"addons"`
 }
@@ -23,70 +22,60 @@ var builtinTemplates = map[string]Template{
 	"go-api": {
 		Name:        "go-api",
 		Description: "Go API with Redis + Postgres",
-		Nodes:       3,
 		Profile:     "standard",
 		Addons:      []string{"redis", "postgres", "prometheus"},
 	},
 	"node-fullstack": {
 		Name:        "node-fullstack",
 		Description: "Node.js + React fullstack",
-		Nodes:       3,
 		Profile:     "standard",
 		Addons:      []string{"redis", "postgres"},
 	},
 	"java-spring": {
 		Name:        "java-spring",
 		Description: "Spring Boot microservices",
-		Nodes:       3,
 		Profile:     "heavy",
 		Addons:      []string{"postgres", "prometheus", "grafana"},
 	},
 	"python-ml": {
 		Name:        "python-ml",
 		Description: "Python ML/Data stack",
-		Nodes:       2,
 		Profile:     "heavy",
 		Addons:      []string{"postgres", "redis"},
 	},
 	"minimal": {
 		Name:        "minimal",
 		Description: "Minimal cluster with no addons",
-		Nodes:       1,
 		Profile:     "light",
 		Addons:      nil,
 	},
 	"microservices": {
 		Name:        "microservices",
 		Description: "Microservices with service mesh and tracing",
-		Nodes:       3,
 		Profile:     "heavy",
 		Addons:      []string{"istio", "jaeger", "prometheus", "grafana"},
 	},
 	"data-pipeline": {
 		Name:        "data-pipeline",
 		Description: "Data pipeline with Kafka and storage",
-		Nodes:       3,
 		Profile:     "heavy",
 		Addons:      []string{"kafka", "postgres", "redis", "minio"},
 	},
 	"fullstack": {
 		Name:        "fullstack",
 		Description: "Complete fullstack with caching, DB, and monitoring",
-		Nodes:       3,
 		Profile:     "standard",
 		Addons:      []string{"redis", "postgres", "prometheus", "grafana"},
 	},
 	"aws-dev": {
 		Name:        "aws-dev",
 		Description: "AWS development with LocalStack, Vault, and Postgres",
-		Nodes:       2,
 		Profile:     "standard",
 		Addons:      []string{"localstack", "vault", "postgres", "redis"},
 	},
 	"oss-secrets": {
 		Name:        "oss-secrets",
 		Description: "Open-source secrets management with OpenBao and Postgres",
-		Nodes:       2,
 		Profile:     "standard",
 		Addons:      []string{"openbao", "postgres", "redis"},
 	},
@@ -165,11 +154,6 @@ func Save(t Template) error {
 
 // ToClusterConfig converts a template to a v1.Cluster config.
 func (t *Template) ToClusterConfig(clusterName string) *v1.Cluster {
-	nodes := []v1.NodeSpec{{Role: "control-plane"}}
-	if t.Nodes > 1 {
-		nodes = append(nodes, v1.NodeSpec{Role: "worker", Count: t.Nodes - 1})
-	}
-
 	var addons []v1.AddonRef
 	for _, a := range t.Addons {
 		addons = append(addons, v1.AddonRef{Name: a})
@@ -179,7 +163,6 @@ func (t *Template) ToClusterConfig(clusterName string) *v1.Cluster {
 		TypeMeta:   v1.TypeMeta{APIVersion: "torresmo.io/v1", Kind: "Cluster"},
 		ObjectMeta: v1.ObjectMeta{Name: clusterName},
 		Spec: v1.ClusterSpec{
-			Nodes:   nodes,
 			Profile: t.Profile,
 			Addons:  addons,
 		},

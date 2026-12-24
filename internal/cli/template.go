@@ -38,16 +38,15 @@ var templateListCmd = &cobra.Command{
 		})
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(w, "NAME\tDESCRIPTION\tNODES\tPROFILE\tADDONS")
+		_, _ = fmt.Fprintln(w, "NAME\tDESCRIPTION\tPROFILE\tADDONS")
 		for _, t := range templates {
 			addons := "-"
 			if len(t.Addons) > 0 {
 				addons = strings.Join(t.Addons, ", ")
 			}
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n",
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
 				t.Name,
 				t.Description,
-				t.Nodes,
 				t.Profile,
 				addons,
 			)
@@ -94,7 +93,6 @@ var templateSaveCmd = &cobra.Command{
 		t := template.Template{
 			Name:        name,
 			Description: desc,
-			Nodes:       cluster.NodeCount,
 			Profile:     cluster.Profile,
 			Addons:      addonNames,
 		}
@@ -103,8 +101,8 @@ var templateSaveCmd = &cobra.Command{
 			return fmt.Errorf("saving template: %w", err)
 		}
 
-		fmt.Printf("✓ Template %q saved from cluster %q (%d nodes, %d addons)\n",
-			name, clusterName, cluster.NodeCount, len(addonNames))
+		fmt.Printf("✓ Template %q saved from cluster %q (%d addons)\n",
+			name, clusterName, len(addonNames))
 		return nil
 	},
 }

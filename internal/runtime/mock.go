@@ -56,7 +56,7 @@ func NewMockRuntime() *MockRuntime {
 		containers: make(map[string]*MockContainer),
 		networks:   make(map[string]*mockNetwork),
 		volumes:    make(map[string]map[string]string),
-		images:     map[string]bool{"alpine:3.19": true, "torresmo/node:latest": true, "redis:7.2-alpine": true, "postgres:16-alpine": true, "openbao/openbao:2.7.3": true},
+		images:     map[string]bool{"alpine:3.19": true, "redis:7.2-alpine": true, "postgres:16-alpine": true, "openbao/openbao:2.7.3": true},
 	}
 }
 

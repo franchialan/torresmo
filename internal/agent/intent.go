@@ -13,7 +13,7 @@ type Intent struct {
 	Resource  string            // "cluster", "namespace", "pod", "addon", "pipeline", etc.
 	Name      string            // resource name
 	Namespace string            // namespace if specified
-	Params    map[string]string // additional parameters (nodes, profile, version, etc.)
+	Params    map[string]string // additional parameters (profile, version, etc.)
 	Raw       string            // original query
 }
 
@@ -21,7 +21,7 @@ const intentSystemPrompt = `You are a CLI assistant for Torresmo, a container or
 Parse the user's natural language request into a JSON action.
 
 Available actions:
-- create_cluster: Create a new cluster. Params: name, nodes (default 3), profile (light/standard/heavy)
+- create_cluster: Create a new cluster. Params: name, profile (light/standard/heavy)
 - delete_cluster: Delete a cluster. Params: name
 - create_namespace: Create a namespace. Params: name, cluster
 - delete_namespace: Delete a namespace. Params: name, cluster
@@ -43,8 +43,8 @@ Respond with ONLY a JSON object, no markdown, no explanation:
 {"action": "...", "resource": "...", "name": "...", "namespace": "...", "params": {"key": "value"}}
 
 Examples:
-User: "create a cluster with 3 nodes"
-{"action": "create_cluster", "name": "dev", "params": {"nodes": "3"}}
+User: "create a light cluster called dev"
+{"action": "create_cluster", "name": "dev", "params": {"profile": "light"}}
 
 User: "install redis on test namespace"
 {"action": "install_addon", "name": "redis", "namespace": "test"}

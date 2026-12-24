@@ -32,7 +32,7 @@ var snapshotCreateCmd = &cobra.Command{
 		}
 
 		clusterFlag, _ := cmd.Flags().GetString("cluster")
-		clusterName, err := resolveCluster(clusterFlag)
+		clusterName, err := resolveClusterAllowLegacy(clusterFlag)
 		if err != nil {
 			return err
 		}
@@ -55,8 +55,8 @@ var snapshotCreateCmd = &cobra.Command{
 
 		snap, err := mgr.Get(name)
 		if err == nil {
-			fmt.Printf("✓ Snapshot %q created (%d nodes, %d pods, %d addons)\n",
-				name, len(snap.Nodes), len(snap.Pods), len(snap.Addons))
+			fmt.Printf("✓ Snapshot %q created (%d pods, %d addons)\n",
+				name, len(snap.Pods), len(snap.Addons))
 		} else {
 			fmt.Printf("✓ Snapshot %q created\n", name)
 		}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/torresmo-dev/torresmo/internal/cluster"
 	"github.com/torresmo-dev/torresmo/internal/network"
 	"github.com/torresmo-dev/torresmo/internal/runtime"
 	"github.com/torresmo-dev/torresmo/internal/storage"
@@ -14,7 +15,7 @@ import (
 
 // LocalNode is the node every pod reports: pods are containers on the host
 // runtime, not inside cluster nodes.
-const LocalNode = "local"
+const LocalNode = cluster.LocalNode
 
 // ensureNamespaceNetwork returns the namespace's network, creating it on first
 // use. Its subnet comes from the upper half of the cluster's pod CIDR (see

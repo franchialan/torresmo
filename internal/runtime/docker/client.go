@@ -102,7 +102,6 @@ func (c *Client) CreateContainer(ctx context.Context, config *runtime.ContainerC
 		PortBindings: portBindings,
 		Binds:        binds,
 		ExtraHosts:   config.ExtraHosts,
-		Privileged:   config.Privileged,
 	}
 
 	if config.CPULimit > 0 {

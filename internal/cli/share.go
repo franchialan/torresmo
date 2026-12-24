@@ -10,7 +10,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
-	"github.com/torresmo-dev/torresmo/internal/storage"
 )
 
 var shareCmd = &cobra.Command{
@@ -28,7 +27,7 @@ var shareExportCmd = &cobra.Command{
 		ctx := context.Background()
 
 		clusterFlag, _ := cmd.Flags().GetString("cluster")
-		clusterName, err := resolveCluster(clusterFlag)
+		clusterName, err := resolveClusterAllowLegacy(clusterFlag)
 		if err != nil {
 			return err
 		}
@@ -48,10 +47,7 @@ var shareExportCmd = &cobra.Command{
 			return fmt.Errorf("cluster %q not found: %w", clusterName, err)
 		}
 
-		nodes, _ := store.ListNodes(ctx, clusterName)
 		addons, _ := store.ListAddons(ctx, clusterName)
-
-		nodeSpecs := buildNodeSpecs(nodes)
 
 		var addonRefs []v1.AddonRef
 		for _, a := range addons {
@@ -73,7 +69,6 @@ var shareExportCmd = &cobra.Command{
 			ObjectMeta: v1.ObjectMeta{Name: clusterName},
 			Spec: v1.EnvironmentSpec{
 				Cluster: v1.ClusterSpec{
-					Nodes:   nodeSpecs,
 					Profile: cluster.Profile,
 					// The pod CIDR is left out on purpose: it is local to this
 					// machine, and `up` picks a free range.
@@ -92,7 +87,7 @@ var shareExportCmd = &cobra.Command{
 		}
 
 		fmt.Printf("✓ Cluster %q exported to %s\n", clusterName, output)
-		fmt.Printf("  Nodes: %d, Addons: %d\n", cluster.NodeCount, len(addons))
+		fmt.Printf("  Addons: %d\n", len(addons))
 		return nil
 	},
 }
@@ -104,22 +99,6 @@ var shareImportCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runUp(context.Background(), args[0])
 	},
-}
-
-func buildNodeSpecs(nodes []storage.NodeRecord) []v1.NodeSpec {
-	roles := make(map[string]int)
-	for _, n := range nodes {
-		roles[n.Role]++
-	}
-
-	var specs []v1.NodeSpec
-	if count, ok := roles["control-plane"]; ok {
-		specs = append(specs, v1.NodeSpec{Role: "control-plane", Count: count})
-	}
-	if count, ok := roles["worker"]; ok {
-		specs = append(specs, v1.NodeSpec{Role: "worker", Count: count})
-	}
-	return specs
 }
 
 func init() {
