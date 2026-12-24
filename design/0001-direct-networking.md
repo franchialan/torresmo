@@ -152,12 +152,16 @@ default network unless they join `torresmo-dev` explicitly; also documented.
 
 Docker Desktop's default address pools allow only a few dozen networks, and this
 design uses `1 + namespaces` networks per cluster. Torresmo already picks a free
-/16 from `10.244–10.254` per cluster. It will carve it explicitly:
+/16 from `10.244–10.254` per cluster (the cluster's pod CIDR). It is carved
+explicitly:
 
-- `10.X.0.0/20` for the environment network (4094 pods);
-- one `/24` per namespace network from the rest of the /16 (up to 240).
+- the lower half (`10.X.0.0/17`) for the environment network;
+- one `/24` per namespace network from the upper half (up to 128 namespaces).
 
-No dependency on the runtime's default pools.
+If no /24 is free, or a custom pod CIDR is smaller than a /23, the namespace
+network gets its subnet from the runtime. Pod IPs that matter (services,
+forwards) live on the environment network, so only that network needs a
+fixed range.
 
 ## 5. Validation done (Docker Desktop, 24/12)
 

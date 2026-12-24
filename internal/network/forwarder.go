@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,83 +33,36 @@ func (e Endpoint) String() string {
 	return net.JoinHostPort(e.Host, strconv.Itoa(e.Port))
 }
 
-// NodeLookup resolves a node record by name.
-type NodeLookup interface {
-	GetNode(ctx context.Context, clusterName, nodeName string) (*storage.NodeRecord, error)
-}
-
 // PodEndpoint returns the address, reachable from the cluster network, that
 // serves the given pod port.
-//
-// Pods running inside a DinD node are not addressable directly: their IP lives
-// on the node's private bridge. Their ports are published on the node, so the
-// node address is used instead, which requires the port to be declared on the pod.
-func PodEndpoint(ctx context.Context, nodes NodeLookup, pod *storage.PodRecord, port int) (Endpoint, error) {
+func PodEndpoint(pod *storage.PodRecord, port int) (Endpoint, error) {
 	if port <= 0 || port > 65535 {
 		return Endpoint{}, fmt.Errorf("invalid port %d", port)
 	}
-
-	if isDinDPod(pod) {
-		exposed := podPorts(pod)
-		if !containsInt(exposed, port) {
-			if len(exposed) == 0 {
-				return Endpoint{}, fmt.Errorf("pod %q does not declare any ports; only declared ports can be forwarded", pod.Name)
-			}
-			return Endpoint{}, fmt.Errorf("pod %q does not declare port %d (declared: %s)", pod.Name, port, joinInts(exposed))
-		}
-	}
-
-	host, err := PodHost(ctx, nodes, pod)
+	host, err := PodHost(pod)
 	if err != nil {
 		return Endpoint{}, err
 	}
 	return Endpoint{Host: host, Port: port}, nil
 }
 
-// PodHost returns the IP, reachable from the cluster network, at which the
-// pod's declared ports are served: the node address for DinD pods, the pod IP otherwise.
-func PodHost(ctx context.Context, nodes NodeLookup, pod *storage.PodRecord) (string, error) {
-	if !isDinDPod(pod) {
-		if pod.PodIP == "" {
-			return "", fmt.Errorf("pod %q has no IP address (phase: %s)", pod.Name, pod.Phase)
-		}
-		return pod.PodIP, nil
+// PodHost returns the pod's IP on the cluster network.
+func PodHost(pod *storage.PodRecord) (string, error) {
+	if pod.PodIP == "" {
+		return "", fmt.Errorf("pod %q has no IP address (phase: %s)", pod.Name, pod.Phase)
 	}
-
-	node, err := nodes.GetNode(ctx, pod.ClusterName, pod.Node)
-	if err != nil {
-		return "", fmt.Errorf("looking up node %q of pod %q: %w", pod.Node, pod.Name, err)
-	}
-	if node.Address == "" {
-		return "", fmt.Errorf("node %q has no address", node.Name)
-	}
-	return node.Address, nil
-}
-
-func isDinDPod(pod *storage.PodRecord) bool {
-	var labels map[string]string
-	_ = json.Unmarshal([]byte(pod.Labels), &labels)
-	return labels["torresmo.dev/dind"] == "true"
+	return pod.PodIP, nil
 }
 
 // SelectServicePod picks the pod backing a service, preferring running pods.
 // It returns nil when no pod matches the service selector.
 func SelectServicePod(svc *storage.ServiceRecord, pods []storage.PodRecord) *storage.PodRecord {
-	var selector map[string]string
-	_ = json.Unmarshal([]byte(svc.Selector), &selector)
-	if len(selector) == 0 {
-		return nil
-	}
-
 	var fallback *storage.PodRecord
 	for i := range pods {
 		p := &pods[i]
-		if p.Namespace != svc.Namespace {
-			continue
-		}
 		var labels map[string]string
 		_ = json.Unmarshal([]byte(p.Labels), &labels)
-		if !matchesSelector(labels, selector) {
+		if !ServiceSelects(svc, p.Namespace, labels) {
 			continue
 		}
 		if p.Phase == "Running" {
@@ -200,7 +152,7 @@ func (f *Forwarder) Start(ctx context.Context, clusterName string, localPort int
 			ContainerPort: forwarderListenPort,
 			Protocol:      "tcp",
 		}},
-		Networks: []string{"torresmo-" + clusterName},
+		Networks: []string{NetworkName(clusterName)},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("creating port forwarder: %w", err)
@@ -281,43 +233,21 @@ func isPortInUse(err error) bool {
 		strings.Contains(msg, "address already in use")
 }
 
-func podPorts(pod *storage.PodRecord) []int {
-	var specs []struct {
-		ContainerPort int `json:"containerPort"`
+// ServiceSelects reports whether a service selects a pod with the given
+// namespace and labels. A service without a selector selects nothing.
+func ServiceSelects(svc *storage.ServiceRecord, namespace string, labels map[string]string) bool {
+	if namespace != svc.Namespace {
+		return false
 	}
-	_ = json.Unmarshal([]byte(pod.Ports), &specs)
-	ports := make([]int, 0, len(specs))
-	for _, s := range specs {
-		if s.ContainerPort > 0 {
-			ports = append(ports, s.ContainerPort)
-		}
+	var selector map[string]string
+	_ = json.Unmarshal([]byte(svc.Selector), &selector)
+	if len(selector) == 0 {
+		return false
 	}
-	sort.Ints(ports)
-	return ports
-}
-
-func matchesSelector(labels, selector map[string]string) bool {
 	for k, v := range selector {
 		if labels[k] != v {
 			return false
 		}
 	}
 	return true
-}
-
-func containsInt(xs []int, x int) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
-}
-
-func joinInts(xs []int) string {
-	s := make([]string, len(xs))
-	for i, x := range xs {
-		s[i] = strconv.Itoa(x)
-	}
-	return strings.Join(s, ", ")
 }

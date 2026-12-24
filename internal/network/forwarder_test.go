@@ -3,7 +3,6 @@ package network
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,68 +11,9 @@ import (
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
 
-type fakeNodes map[string]*storage.NodeRecord
-
-func (f fakeNodes) GetNode(_ context.Context, _, name string) (*storage.NodeRecord, error) {
-	if n, ok := f[name]; ok {
-		return n, nil
-	}
-	return nil, fmt.Errorf("node %q not found", name)
-}
-
-var testNodes = fakeNodes{"dev-worker-1": {Name: "dev-worker-1", Address: "10.244.0.3"}}
-
-func dindPod(ports string) *storage.PodRecord {
-	return &storage.PodRecord{
-		Name:        "redis-0",
-		ClusterName: "dev",
-		Namespace:   "default",
-		Node:        "dev-worker-1",
-		PodIP:       "172.17.0.2",
-		Phase:       "Running",
-		Labels:      `{"app":"redis","torresmo.dev/dind":"true"}`,
-		Ports:       ports,
-	}
-}
-
-func TestPodEndpoint_DinDPodUsesNodeAddressNotBridgeIP(t *testing.T) {
-	ep, err := PodEndpoint(context.Background(), testNodes, dindPod(`[{"containerPort":6379,"protocol":"tcp"}]`), 6379)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ep.String() != "10.244.0.3:6379" {
-		t.Errorf("endpoint = %s, want 10.244.0.3:6379", ep)
-	}
-	if strings.HasPrefix(ep.Host, "172.17.") {
-		t.Errorf("endpoint must not use the node-private bridge IP, got %s", ep.Host)
-	}
-}
-
-func TestPodEndpoint_DinDPodRejectsUndeclaredPort(t *testing.T) {
-	_, err := PodEndpoint(context.Background(), testNodes, dindPod(`[{"containerPort":6379},{"containerPort":8080}]`), 5432)
-	if err == nil || !strings.Contains(err.Error(), "does not declare port 5432 (declared: 6379, 8080)") {
-		t.Fatalf("err = %v, want undeclared-port error listing declared ports", err)
-	}
-}
-
-func TestPodEndpoint_DinDPodWithoutPortsExplainsWhy(t *testing.T) {
-	_, err := PodEndpoint(context.Background(), testNodes, dindPod(""), 6379)
-	if err == nil || !strings.Contains(err.Error(), "does not declare any ports") {
-		t.Fatalf("err = %v, want no-declared-ports error", err)
-	}
-}
-
-func TestPodEndpoint_DinDPodOnUnknownNodeFails(t *testing.T) {
-	pod := dindPod(`[{"containerPort":6379}]`)
-	pod.Node = "gone"
-	if _, err := PodEndpoint(context.Background(), testNodes, pod, 6379); err == nil {
-		t.Fatal("expected error for unknown node")
-	}
-}
-
-func TestPodEndpoint_DirectPodUsesPodIP(t *testing.T) {
+func TestPodEndpoint_UsesPodIP(t *testing.T) {
 	pod := &storage.PodRecord{Name: "web", PodIP: "10.244.0.9", Labels: `{"app":"web"}`}
-	ep, err := PodEndpoint(context.Background(), testNodes, pod, 80)
+	ep, err := PodEndpoint(pod, 80)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,16 +22,16 @@ func TestPodEndpoint_DirectPodUsesPodIP(t *testing.T) {
 	}
 }
 
-func TestPodEndpoint_DirectPodWithoutIPFails(t *testing.T) {
+func TestPodEndpoint_PodWithoutIPFails(t *testing.T) {
 	pod := &storage.PodRecord{Name: "web", Phase: "Pending", Labels: `{}`}
-	if _, err := PodEndpoint(context.Background(), testNodes, pod, 80); err == nil {
+	if _, err := PodEndpoint(pod, 80); err == nil {
 		t.Fatal("expected error for pod without IP")
 	}
 }
 
 func TestPodEndpoint_RejectsOutOfRangePort(t *testing.T) {
 	for _, p := range []int{0, -1, 65536} {
-		if _, err := PodEndpoint(context.Background(), testNodes, dindPod(`[{"containerPort":6379}]`), p); err == nil {
+		if _, err := PodEndpoint(&storage.PodRecord{Name: "web", PodIP: "10.244.0.9"}, p); err == nil {
 			t.Errorf("port %d: expected error", p)
 		}
 	}
