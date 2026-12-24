@@ -47,6 +47,7 @@ type ContainerConfig struct {
 	Ports      []PortMapping
 	Volumes    []VolumeMount
 	Networks   []string
+	ExtraHosts []string // "name:ip" entries added to /etc/hosts
 	Privileged bool
 	CPULimit   float64
 	MemLimit   int64

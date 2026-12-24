@@ -63,6 +63,9 @@ func (f *fakePod) exec(ctx context.Context, cmd []string, opts runtime.ExecOptio
 	return &runtime.ExecResult{}, nil
 }
 
+// pollWindow is the session poll interval used by newTestSessionOut.
+func (f *fakePod) pollWindow() time.Duration { return 20 * time.Millisecond }
+
 func (f *fakePod) counts() (launches, stops int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -88,6 +91,32 @@ func newTestSessionOut(f *fakePod, dir, command string, out io.Writer) *Session 
 	s.out = out
 	s.poll = 20 * time.Millisecond
 	return s
+}
+
+func TestSnapshotDetectsEditsAdditionsAndDeletions(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	_ = os.WriteFile(file, []byte("1"), 0o644)
+	s := newTestSession(newFakePod(), dir, "")
+
+	base := s.snapshot()
+	if !s.snapshot().equal(base) {
+		t.Fatal("an unchanged tree must compare equal")
+	}
+	_ = os.WriteFile(file, []byte("22"), 0o644)
+	edited := s.snapshot()
+	if edited.equal(base) {
+		t.Error("an edit was not detected")
+	}
+	_ = os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o644)
+	added := s.snapshot()
+	if added.equal(edited) {
+		t.Error("a new file was not detected")
+	}
+	_ = os.Remove(file)
+	if s.snapshot().equal(added) {
+		t.Error("a deletion was not detected")
+	}
 }
 
 func TestSyncCopiesFilesWithSafePaths(t *testing.T) {
@@ -143,12 +172,16 @@ func TestLongRunningCommandIsRestartedOnChange(t *testing.T) {
 	// The command never exits on its own; the session must keep watching anyway.
 	waitFor(t, "first launch", func() bool { l, _ := f.counts(); return l == 1 })
 
-	time.Sleep(30 * time.Millisecond)
-	future := time.Now().Add(time.Second)
+	// A timestamp in the future must trigger exactly one restart, not one per poll.
+	future := time.Now().Add(time.Hour)
 	_ = os.WriteFile(file, []byte("v2"), 0o644)
 	_ = os.Chtimes(file, future, future)
 
-	waitFor(t, "restart after change", func() bool { l, _ := f.counts(); return l == 2 })
+	waitFor(t, "restart after change", func() bool { l, _ := f.counts(); return l >= 2 })
+	time.Sleep(10 * f.pollWindow())
+	if l, _ := f.counts(); l != 2 {
+		t.Fatalf("launches = %d, want 2: an unchanged file must not trigger more restarts", l)
+	}
 	if got := f.files["/srv/app/main.go"]; got != "v2" {
 		t.Errorf("synced content = %q, want v2", got)
 	}

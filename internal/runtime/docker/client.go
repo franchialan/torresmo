@@ -100,6 +100,7 @@ func (c *Client) CreateContainer(ctx context.Context, config *runtime.ContainerC
 	hostCfg := &container.HostConfig{
 		PortBindings: portBindings,
 		Binds:        binds,
+		ExtraHosts:   config.ExtraHosts,
 		Privileged:   config.Privileged,
 	}
 

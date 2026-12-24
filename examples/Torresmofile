@@ -61,7 +61,7 @@ target "integration-test" {
 
   env {
     REDIS_URL    = "redis.default:6379"
-    DATABASE_URL = "postgres://dev:dev@postgres.default:5432/testdb"
+    DATABASE_URL = "postgres://torresmo:torresmo@postgres.default:5432/torresmo"
   }
 
   run "go test -tags=integration -v ./test/integration/..." {}
