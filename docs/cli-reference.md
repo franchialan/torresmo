@@ -49,6 +49,16 @@ Create a namespace in a cluster.
 torresmo create namespace <name> [--cluster <name>]
 ```
 
+### `torresmo context`
+
+Show, set or clear the active cluster. Commands that take `--cluster` use the active cluster when the flag is omitted. `create cluster` sets it automatically.
+
+```bash
+torresmo context                 # show the active cluster
+torresmo context set <cluster>   # make <cluster> the active one
+torresmo context clear           # unset the active cluster
+```
+
 ### `torresmo delete cluster`
 
 Delete a cluster and all its resources.
@@ -369,6 +379,8 @@ torresmo test [flags]
 | `--target <name>` | Run a specific test target |
 | `--file <path>` | Path to Torresmofile |
 | `--verbose` | Show detailed test output |
+
+With `--integration`, a target marked `needs_cluster = true` requires an existing cluster (the active one, see `torresmo context`); it is not created for you. The `--keep`, `--report` and `--output` flags are accepted but not implemented yet.
 
 ---
 
@@ -769,25 +781,15 @@ List available resource profiles.
 torresmo profile list
 ```
 
-### `torresmo profile set`
-
-Set the active resource profile for a cluster.
+To use a profile, pass it when creating a cluster:
 
 ```bash
-torresmo profile set <name> [--cluster <name>]
+torresmo create cluster --name dev --profile heavy
 ```
 
-### `torresmo profile create`
+### `torresmo profile set` / `torresmo profile create`
 
-Create a custom resource profile.
-
-```bash
-torresmo profile create --name <name> --cpu <limit> --memory <limit> --max-pods <n>
-```
-
-```bash
-torresmo profile create --name heavy --cpu 4 --memory 8Gi --max-pods 50
-```
+> **Not implemented yet.** These commands exist but currently return `not implemented yet`. Choose the profile at cluster creation with `--profile`.
 
 ---
 

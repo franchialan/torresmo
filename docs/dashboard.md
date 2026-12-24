@@ -371,3 +371,19 @@ GET /api/pipelines/live
 ```
 
 Streams live pipeline progress updates via Server-Sent Events. Events include target start, status change, and pipeline completion.
+
+### Workflows
+
+```
+GET /api/workflows
+```
+
+Returns the 20 most recent workflow runs (`torresmo workflow run`).
+
+### Workflow Logs
+
+```
+GET /api/workflows/{id}/logs
+```
+
+Returns the captured output of a workflow run as `{"id": "...", "output": "..."}`.
