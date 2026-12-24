@@ -30,7 +30,7 @@ torresmo create cluster [flags]
 | `--nodes <n>` | | Number of worker nodes (default: 2) |
 | `--profile <name>` | | Resource profile to use |
 | `--template <name>` | `-t` | Template with pre-configured addons |
-| `--pod-cidr <cidr>` | | Custom pod CIDR range |
+| `--pod-cidr <cidr>` | | Pod CIDR range. By default the first free `/16` from `10.244.0.0/16` to `10.254.0.0/16` is used, so several clusters can run side by side |
 | `-f <file>` | | Create from a cluster manifest file |
 
 ```bash

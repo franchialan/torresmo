@@ -13,11 +13,12 @@ import (
 type MockRuntime struct {
 	mu         sync.Mutex
 	containers map[string]*MockContainer
-	networks   map[string]bool
+	networks   map[string]string // name -> subnet
 	images     map[string]bool
 	idCounter  atomic.Int64
 	execs      []ExecCall
 	onExec     func(id string, cmd []string) *ExecResult
+	onCreate   func(config *ContainerConfig) error
 }
 
 // ExecCall records a command run through ExecInContainer (test helper).
@@ -40,7 +41,7 @@ type MockContainer struct {
 func NewMockRuntime() *MockRuntime {
 	return &MockRuntime{
 		containers: make(map[string]*MockContainer),
-		networks:   make(map[string]bool),
+		networks:   make(map[string]string),
 		images:     map[string]bool{"alpine:3.19": true, "torresmo/node:latest": true, "redis:7.2-alpine": true, "postgres:16-alpine": true, "openbao/openbao:2.7.3": true},
 	}
 }
@@ -52,6 +53,11 @@ func (m *MockRuntime) Info(_ context.Context) (*RuntimeInfo, error) {
 func (m *MockRuntime) CreateContainer(_ context.Context, config *ContainerConfig) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.onCreate != nil {
+		if err := m.onCreate(config); err != nil {
+			return "", err
+		}
+	}
 	id := fmt.Sprintf("mock-%d", m.idCounter.Add(1))
 	m.containers[id] = &MockContainer{
 		ID:     id,
@@ -170,10 +176,21 @@ func (m *MockRuntime) ContainerLogs(_ context.Context, _ string, _ LogOptions) (
 	return io.NopCloser(strings.NewReader("mock log output\n")), nil
 }
 
-func (m *MockRuntime) CreateNetwork(_ context.Context, name string, _ NetworkOptions) (string, error) {
+// CreateNetwork fails like Docker when the subnet is already used by another network.
+func (m *MockRuntime) CreateNetwork(_ context.Context, name string, opts NetworkOptions) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.networks[name] = true
+	if _, exists := m.networks[name]; exists {
+		return "", fmt.Errorf("network with name %s already exists", name)
+	}
+	if opts.Subnet != "" {
+		for _, subnet := range m.networks {
+			if subnet == opts.Subnet {
+				return "", fmt.Errorf("Error response from daemon: invalid pool request: Pool overlaps with other one on this address space")
+			}
+		}
+	}
+	m.networks[name] = opts.Subnet
 	return name, nil
 }
 
@@ -220,6 +237,14 @@ func (m *MockRuntime) ContainerCount() int {
 func (m *MockRuntime) NetworkExists(name string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	_, ok := m.networks[name]
+	return ok
+}
+
+// NetworkSubnet returns the subnet a network was created with (test helper).
+func (m *MockRuntime) NetworkSubnet(name string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.networks[name]
 }
 
@@ -231,6 +256,13 @@ func (m *MockRuntime) SetExited(id string, code int) {
 		c.State = "exited"
 		c.ExitCode = code
 	}
+}
+
+// OnCreateContainer installs a hook that can make CreateContainer fail (test helper).
+func (m *MockRuntime) OnCreateContainer(fn func(config *ContainerConfig) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onCreate = fn
 }
 
 // OnExec installs a handler that can answer ExecInContainer calls; returning

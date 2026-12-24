@@ -197,7 +197,7 @@ func init() {
 	createClusterCmd.Flags().StringP("name", "n", "", "cluster name")
 	createClusterCmd.Flags().Int("nodes", 3, "number of nodes")
 	createClusterCmd.Flags().String("profile", "standard", "resource profile")
-	createClusterCmd.Flags().String("pod-cidr", "10.244.0.0/16", "pod CIDR range")
+	createClusterCmd.Flags().String("pod-cidr", "", "pod CIDR range (default: first free range from 10.244.0.0/16)")
 	createClusterCmd.Flags().StringP("file", "f", "", "config file path")
 	createClusterCmd.Flags().StringP("template", "t", "", "template name (e.g., go-api, minimal)")
 

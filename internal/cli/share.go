@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 
@@ -54,10 +55,16 @@ var shareExportCmd = &cobra.Command{
 
 		var addonRefs []v1.AddonRef
 		for _, a := range addons {
+			if a.Phase == "Failed" {
+				continue // a failed install is not part of the environment
+			}
+			var config map[string]string
+			_ = json.Unmarshal([]byte(a.Config), &config)
 			addonRefs = append(addonRefs, v1.AddonRef{
 				Name:      a.Name,
 				Version:   a.Version,
 				Namespace: a.Namespace,
+				Config:    config,
 			})
 		}
 
@@ -68,9 +75,8 @@ var shareExportCmd = &cobra.Command{
 				Cluster: v1.ClusterSpec{
 					Nodes:   nodeSpecs,
 					Profile: cluster.Profile,
-					Networking: v1.NetworkingSpec{
-						PodCIDR: cluster.PodCIDR,
-					},
+					// The pod CIDR is left out on purpose: it is local to this
+					// machine, and `up` picks a free range.
 				},
 				Addons: addonRefs,
 			},
