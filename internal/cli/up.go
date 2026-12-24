@@ -4,14 +4,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
-	"github.com/torresmo-dev/torresmo/internal/cluster"
 	"github.com/torresmo-dev/torresmo/internal/addon"
+	"github.com/torresmo-dev/torresmo/internal/cluster"
 )
 
 var upCmd = &cobra.Command{
@@ -97,49 +98,67 @@ var upCmd = &cobra.Command{
 		fmt.Printf("✓ Cluster %q is ready!\n", clusterName)
 		fmt.Printf("  Context set to %s\n", cluster.ContextName(clusterName))
 
+		failures := 0
 		if len(addonRefs) > 0 {
 			registry, err := getAddonRegistry()
 			if err != nil {
-				fmt.Printf("⚠ Failed to initialize addon registry: %v\n", err)
-			} else {
-				fmt.Println()
-				for _, ref := range addonRefs {
-					ns := ref.Namespace
-					if ns == "" {
-						ns = "default"
-					}
-					version := ref.Version
-					fmt.Printf("  Installing addon %q", ref.Name)
-					if version != "" {
-						fmt.Printf(" (version %s)", version)
-					}
-					fmt.Printf(" in namespace %q...\n", ns)
+				return fmt.Errorf("initializing addon registry: %w", err)
+			}
+			fmt.Println()
+			for _, ref := range addonRefs {
+				ns := ref.Namespace
+				if ns == "" {
+					ns = "default"
+				}
+				version := ref.Version
+				fmt.Printf("  Installing addon %q", ref.Name)
+				if version != "" {
+					fmt.Printf(" (version %s)", version)
+				}
+				fmt.Printf(" in namespace %q...\n", ns)
 
-					err := registry.Install(ctx, ref.Name, addon.InstallOptions{
-						ClusterName: clusterName,
-						Namespace:   ns,
-						Version:     version,
-						Config:      ref.Config,
-					})
-					if err != nil {
-						fmt.Printf("  ⚠ Failed to install %q: %v\n", ref.Name, err)
-					} else {
-						fmt.Printf("  ✓ %s installed\n", ref.Name)
-					}
+				err := registry.Install(ctx, ref.Name, addon.InstallOptions{
+					ClusterName: clusterName,
+					Namespace:   ns,
+					Version:     version,
+					Config:      ref.Config,
+				})
+				if err != nil {
+					fmt.Printf("  ✗ Failed to install %q: %v\n", ref.Name, err)
+					failures++
+				} else {
+					fmt.Printf("  ✓ %s installed\n", ref.Name)
 				}
 			}
 		}
 
 		if len(env.Spec.Manifests) > 0 {
-			fmt.Println()
-			fmt.Println("Manifests to apply:")
-			for _, m := range env.Spec.Manifests {
-				fmt.Printf("  - %s\n", m)
+			o, err := getOrchestrator()
+			if err != nil {
+				return err
 			}
-			fmt.Println("Note: Manifest application is not yet implemented.")
+			fmt.Println()
+			// Manifest paths are relative to the environment file, so it works from any directory.
+			base := filepath.Dir(file)
+			for _, m := range env.Spec.Manifests {
+				path := m
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(base, path)
+				}
+				fmt.Printf("  Applying %s...\n", m)
+				if err := o.ApplyManifestFile(ctx, clusterName, path); err != nil {
+					fmt.Printf("  ✗ %s: %v\n", m, err)
+					failures++
+					continue
+				}
+				fmt.Printf("  ✓ %s applied\n", m)
+			}
 		}
 
 		fmt.Println()
+		if failures > 0 {
+			return fmt.Errorf("environment %q is up, but %d step(s) failed (see above)", clusterName, failures)
+		}
 		fmt.Printf("🐷 Environment %q is ready!\n", clusterName)
 		return nil
 	},
