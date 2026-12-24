@@ -186,7 +186,7 @@ func (m *MockRuntime) CreateNetwork(_ context.Context, name string, opts Network
 	if opts.Subnet != "" {
 		for _, subnet := range m.networks {
 			if subnet == opts.Subnet {
-				return "", fmt.Errorf("Error response from daemon: invalid pool request: Pool overlaps with other one on this address space")
+				return "", fmt.Errorf("error response from daemon: invalid pool request: Pool overlaps with other one on this address space")
 			}
 		}
 	}

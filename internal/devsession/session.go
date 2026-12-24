@@ -87,15 +87,15 @@ func NewSession(exec Executor, cfg SessionConfig) *Session {
 // Start syncs the files, starts the command and then, until ctx is cancelled,
 // re-syncs and restarts the command whenever a watched file changes.
 func (s *Session) Start(ctx context.Context) error {
-	fmt.Fprintf(s.out, "🔥 Dev session started for pod %q\n", s.config.PodName)
-	fmt.Fprintf(s.out, "  Watching for changes...\n")
+	_, _ = fmt.Fprintf(s.out, "🔥 Dev session started for pod %q\n", s.config.PodName)
+	_, _ = fmt.Fprintf(s.out, "  Watching for changes...\n")
 	if s.config.Command != "" {
-		fmt.Fprintf(s.out, "  Command: %s\n", s.config.Command)
+		_, _ = fmt.Fprintf(s.out, "  Command: %s\n", s.config.Command)
 	}
 	for _, rule := range s.config.Syncs {
-		fmt.Fprintf(s.out, "  Sync: %s → %s\n", rule.Local, rule.Remote)
+		_, _ = fmt.Fprintf(s.out, "  Sync: %s → %s\n", rule.Local, rule.Remote)
 	}
-	fmt.Fprintln(s.out)
+	_, _ = fmt.Fprintln(s.out)
 
 	if err := s.syncAll(ctx); err != nil {
 		return fmt.Errorf("initial sync failed: %w", err)
@@ -113,7 +113,7 @@ func (s *Session) Start(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			fmt.Fprintln(s.out, "\n🛑 Dev session stopped")
+			_, _ = fmt.Fprintln(s.out, "\n🛑 Dev session stopped")
 			return nil
 		case <-ticker.C:
 			changed, err := s.detectChanges(lastSync)
@@ -121,13 +121,13 @@ func (s *Session) Start(ctx context.Context) error {
 				continue
 			}
 			lastSync = time.Now()
-			fmt.Fprintf(s.out, "  📁 Changes detected, syncing...\n")
+			_, _ = fmt.Fprintf(s.out, "  📁 Changes detected, syncing...\n")
 			if err := s.syncAll(ctx); err != nil {
-				fmt.Fprintf(s.out, "  ⚠ Sync failed: %v\n", err)
+				_, _ = fmt.Fprintf(s.out, "  ⚠ Sync failed: %v\n", err)
 				continue
 			}
 			if s.config.Command != "" {
-				fmt.Fprintf(s.out, "  🔄 Restarting: %s\n", s.config.Command)
+				_, _ = fmt.Fprintf(s.out, "  🔄 Restarting: %s\n", s.config.Command)
 				s.stopCommand()
 				s.startCommand(ctx)
 			}
@@ -150,9 +150,9 @@ func (s *Session) startCommand(ctx context.Context) {
 		case run.stopped.Load() || ctx.Err() != nil:
 			// Stopped by the session for a restart or on exit: not a failure.
 		case err != nil:
-			fmt.Fprintf(s.out, "  ⚠ Command failed: %v\n", err)
+			_, _ = fmt.Fprintf(s.out, "  ⚠ Command failed: %v\n", err)
 		case err == nil && res != nil && res.ExitCode != 0:
-			fmt.Fprintf(s.out, "  ⚠ Command exited with code %d\n", res.ExitCode)
+			_, _ = fmt.Fprintf(s.out, "  ⚠ Command exited with code %d\n", res.ExitCode)
 		}
 	}()
 }
