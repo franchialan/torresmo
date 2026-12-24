@@ -3,6 +3,7 @@ package workflow
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +27,22 @@ func TestHasActConfig(t *testing.T) {
 			t.Errorf("config at %s not detected", p)
 		}
 		_ = os.Remove(p)
+	}
+}
+
+func TestActFlags(t *testing.T) {
+	got := strings.Join(actFlags(RunOptions{
+		WorkflowFile: "ci.yml",
+		Job:          "integration",
+		Secrets:      map[string]string{"B": "2", "A": "1"},
+		Env:          map[string]string{"Z": "z", "Y": "y"},
+		Network:      "torresmo-dev",
+	}), " ")
+	want := "-W .github/workflows/ci.yml -j integration -s A=1 -s B=2 --env Y=y --env Z=z --network torresmo-dev"
+	if got != want {
+		t.Errorf("actFlags =\n  %s\nwant\n  %s", got, want)
+	}
+	if got := actFlags(RunOptions{}); len(got) != 0 {
+		t.Errorf("no options gave %v; act's default network must be kept", got)
 	}
 }
