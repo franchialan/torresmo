@@ -41,6 +41,7 @@ type ContainerConfig struct {
 	Name       string
 	Image      string
 	Command    []string
+	WorkingDir string // working directory for the main process and execs; empty = image default
 	Env        []string
 	Labels     map[string]string
 	Ports      []PortMapping

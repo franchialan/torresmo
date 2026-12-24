@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -220,10 +221,11 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 	containerName := fmt.Sprintf("torresmo-pipeline-%s-%d", targetName, time.Now().UnixNano())
 
 	containerID, err := r.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
-		Name:    containerName,
-		Image:   image,
-		Command: []string{"sleep", "3600"},
-		Env:     envList,
+		Name:       containerName,
+		Image:      image,
+		Command:    []string{"sleep", "3600"},
+		WorkingDir: workdir, // run blocks and relative artifact paths resolve here
+		Env:        envList,
 		Labels: map[string]string{
 			"torresmo.dev/pipeline": "true",
 			"torresmo.dev/target":   targetName,
@@ -250,6 +252,14 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		return result
 	}
 
+	fail := func(err error) *RunResult {
+		result.Status = "failed"
+		result.Error = err
+		result.Duration = time.Since(start)
+		r.trackFailure(ctx, targetName, result)
+		return result
+	}
+
 	// Handle copy_artifact blocks: copy files from previous target's artifact dir.
 	for _, ca := range target.CopyArtifacts {
 		r.printStep(targetName, fmt.Sprintf("copying artifact from %s: %s -> %s", ca.From, ca.Src, ca.Dest))
@@ -257,47 +267,17 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		r.mu.Lock()
 		srcArtifactDir, ok := r.artifacts[ca.From]
 		r.mu.Unlock()
-
 		if !ok {
-			result.Status = "failed"
-			result.Error = fmt.Errorf("artifact directory for target %q not found", ca.From)
-			result.Duration = time.Since(start)
-			r.trackFailure(ctx, targetName, result)
-			return result
+			return fail(fmt.Errorf("artifact directory for target %q not found", ca.From))
 		}
 
 		// Look up the artifact using just the filename, since artifacts are saved by basename.
-		srcFile := filepath.Base(ca.Src)
-		srcPath := filepath.Join(srcArtifactDir, srcFile)
-		data, err := os.ReadFile(srcPath)
+		data, err := os.ReadFile(filepath.Join(srcArtifactDir, filepath.Base(ca.Src)))
 		if err != nil {
-			result.Status = "failed"
-			result.Error = fmt.Errorf("reading artifact %q from target %q: %w", ca.Src, ca.From, err)
-			result.Duration = time.Since(start)
-			r.trackFailure(ctx, targetName, result)
-			return result
+			return fail(fmt.Errorf("reading artifact %q from target %q: %w", ca.Src, ca.From, err))
 		}
-
-		// Create destination directory inside container and write the file.
-		destDir := filepath.Dir(ca.Dest)
-		mkdirCmd := []string{"sh", "-c", fmt.Sprintf("mkdir -p %s", shellEscape(destDir))}
-		if _, err := r.runtime.ExecInContainer(ctx, containerID, mkdirCmd, runtime.ExecOptions{}); err != nil {
-			result.Status = "failed"
-			result.Error = fmt.Errorf("creating directory %q in container: %w", destDir, err)
-			result.Duration = time.Since(start)
-			r.trackFailure(ctx, targetName, result)
-			return result
-		}
-
-		writeCmd := []string{"sh", "-c", fmt.Sprintf("cat > %s", shellEscape(ca.Dest))}
-		if _, err := r.runtime.ExecInContainer(ctx, containerID, writeCmd, runtime.ExecOptions{
-			Stdin: bytes.NewReader(data),
-		}); err != nil {
-			result.Status = "failed"
-			result.Error = fmt.Errorf("writing artifact to %q in container: %w", ca.Dest, err)
-			result.Duration = time.Since(start)
-			r.trackFailure(ctx, targetName, result)
-			return result
+		if err := r.writeFile(ctx, containerID, ca.Dest, data); err != nil {
+			return fail(fmt.Errorf("writing artifact to %q in container: %w", ca.Dest, err))
 		}
 	}
 
@@ -309,72 +289,30 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		if !filepath.IsAbs(srcPath) {
 			srcPath = filepath.Join(r.workdir, srcPath)
 		}
-
 		info, err := os.Stat(srcPath)
 		if err != nil {
-			result.Status = "failed"
-			result.Error = fmt.Errorf("stat %q for copy: %w", cp.Src, err)
-			result.Duration = time.Since(start)
-			r.trackFailure(ctx, targetName, result)
-			return result
+			return fail(fmt.Errorf("stat %q for copy: %w", cp.Src, err))
 		}
 
-		// Ensure destination directory exists.
-		mkdirCmd := []string{"sh", "-c", fmt.Sprintf("mkdir -p %s", shellEscape(cp.Dest))}
-		if info.IsDir() {
-			if _, err := r.runtime.ExecInContainer(ctx, containerID, mkdirCmd, runtime.ExecOptions{}); err != nil {
-				result.Status = "failed"
-				result.Error = fmt.Errorf("creating directory %q in container: %w", cp.Dest, err)
-				result.Duration = time.Since(start)
-				r.trackFailure(ctx, targetName, result)
-				return result
-			}
-			// If the source is the workdir and dest matches the bind mount, skip (already mounted).
-			absSrc, _ := filepath.Abs(srcPath)
-			absWorkdir, _ := filepath.Abs(r.workdir)
-			if absSrc == absWorkdir && cp.Dest == workdir {
-				continue
-			}
-			// Copy directory contents via tar pipe.
-			tarCmd := fmt.Sprintf("tar -cf - -C %s . | tar -xf - -C %s", shellEscape(srcPath), shellEscape(cp.Dest))
-			if _, err := r.runtime.ExecInContainer(ctx, containerID, []string{"sh", "-c", tarCmd}, runtime.ExecOptions{}); err != nil {
-				result.Status = "failed"
-				result.Error = fmt.Errorf("copying directory %q to %q in container: %w", cp.Src, cp.Dest, err)
-				result.Duration = time.Since(start)
-				r.trackFailure(ctx, targetName, result)
-				return result
-			}
-		} else {
-			// Single file copy.
-			destDir := filepath.Dir(cp.Dest)
-			mkdirCmd = []string{"sh", "-c", fmt.Sprintf("mkdir -p %s", shellEscape(destDir))}
-			if _, err := r.runtime.ExecInContainer(ctx, containerID, mkdirCmd, runtime.ExecOptions{}); err != nil {
-				result.Status = "failed"
-				result.Error = fmt.Errorf("creating directory %q in container: %w", destDir, err)
-				result.Duration = time.Since(start)
-				r.trackFailure(ctx, targetName, result)
-				return result
-			}
-
+		if !info.IsDir() {
 			data, err := os.ReadFile(srcPath)
 			if err != nil {
-				result.Status = "failed"
-				result.Error = fmt.Errorf("reading file %q for copy: %w", cp.Src, err)
-				result.Duration = time.Since(start)
-				r.trackFailure(ctx, targetName, result)
-				return result
+				return fail(fmt.Errorf("reading file %q for copy: %w", cp.Src, err))
 			}
+			if err := r.writeFile(ctx, containerID, cp.Dest, data); err != nil {
+				return fail(fmt.Errorf("copying %q to %q in container: %w", cp.Src, cp.Dest, err))
+			}
+			continue
+		}
 
-			writeCmd := []string{"sh", "-c", fmt.Sprintf("cat > %s", shellEscape(cp.Dest))}
-			if _, err := r.runtime.ExecInContainer(ctx, containerID, writeCmd, runtime.ExecOptions{
-				Stdin: bytes.NewReader(data),
-			}); err != nil {
-				result.Status = "failed"
-				result.Error = fmt.Errorf("copying %q to %q in container: %w", cp.Src, cp.Dest, err)
-				result.Duration = time.Since(start)
-				r.trackFailure(ctx, targetName, result)
-				return result
-			}
+		// The workdir is already bind-mounted at its destination.
+		absSrc, _ := filepath.Abs(srcPath)
+		absWorkdir, _ := filepath.Abs(r.workdir)
+		if absSrc == absWorkdir && cp.Dest == workdir {
+			continue
+		}
+		if err := r.copyDir(ctx, containerID, srcPath, cp.Dest); err != nil {
+			return fail(fmt.Errorf("copying directory %q to %q in container: %w", cp.Src, cp.Dest, err))
 		}
 	}
 
@@ -418,10 +356,11 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 	for _, artifact := range target.Artifacts {
 		r.printStep(targetName, fmt.Sprintf("saving artifact %s", artifact.Path))
 
-		catCmd := []string{"sh", "-c", fmt.Sprintf("cat %s", shellEscape(artifact.Path))}
+		catCmd := []string{"cat", artifact.Path} // relative paths resolve in the workdir
 		var buf bytes.Buffer
 		execResult, err := r.runtime.ExecInContainer(ctx, containerID, catCmd, runtime.ExecOptions{
 			Stdout: &buf,
+			Stderr: io.Discard, // keep error messages out of the artifact
 		})
 		if err != nil {
 			result.Status = "failed"
@@ -508,7 +447,83 @@ func (pw *prefixWriter) Write(p []byte) (int, error) {
 	return total, nil
 }
 
-// shellEscape wraps a path in single quotes for safe shell usage.
-func shellEscape(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+// execOK runs a command in the container and turns a non-zero exit code into an error.
+func (r *Runner) execOK(ctx context.Context, containerID string, cmd []string, opts runtime.ExecOptions) error {
+	var out bytes.Buffer
+	if opts.Stdout == nil {
+		opts.Stdout = &out
+	}
+	res, err := r.runtime.ExecInContainer(ctx, containerID, cmd, opts)
+	if err != nil {
+		return err
+	}
+	if res != nil && res.ExitCode != 0 {
+		return fmt.Errorf("exit code %d: %s", res.ExitCode, strings.TrimSpace(out.String()+res.Output))
+	}
+	return nil
+}
+
+// writeFile writes data to path inside the container, creating parent directories.
+func (r *Runner) writeFile(ctx context.Context, containerID, path string, data []byte) error {
+	return r.execOK(ctx, containerID,
+		[]string{"sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1"`, "sh", path},
+		runtime.ExecOptions{Stdin: bytes.NewReader(data)})
+}
+
+// copyDir copies a host directory into the container. The archive is built on
+// the host and streamed to tar inside the container; the image needs tar.
+func (r *Runner) copyDir(ctx context.Context, containerID, src, dest string) error {
+	var archive bytes.Buffer
+	if err := tarDir(src, &archive); err != nil {
+		return err
+	}
+	return r.execOK(ctx, containerID,
+		[]string{"sh", "-c", `mkdir -p "$1" && tar -xf - -C "$1"`, "sh", dest},
+		runtime.ExecOptions{Stdin: &archive})
+}
+
+// tarDir writes the contents of dir (not dir itself) as a tar archive.
+func tarDir(dir string, w io.Writer) error {
+	tw := tar.NewWriter(w)
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		link := ""
+		if info.Mode()&os.ModeSymlink != 0 {
+			if link, err = os.Readlink(path); err != nil {
+				return err
+			}
+		}
+		hdr, err := tar.FileInfoHeader(info, link)
+		if err != nil {
+			return err
+		}
+		hdr.Name = filepath.ToSlash(rel)
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		_, err = io.Copy(tw, f)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return tw.Close()
 }

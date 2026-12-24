@@ -177,6 +177,7 @@ func (c *Client) CreateContainer(ctx context.Context, config *runtime.ContainerC
 	containerCfg := &container.Config{
 		Image:        config.Image,
 		Cmd:          config.Command,
+		WorkingDir:   config.WorkingDir,
 		Env:          config.Env,
 		Labels:       config.Labels,
 		ExposedPorts: exposedPorts,
