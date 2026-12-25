@@ -230,7 +230,9 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) ([]RunResult, error) 
 // actFlags returns the act flags for the run options. Secrets and variables
 // are sorted so the command line is stable.
 func actFlags(opts RunOptions) []string {
-	var args []string
+	// act keeps the containers and volumes of a failed job for debugging;
+	// they would pile up on every failed run.
+	args := []string{"--rm"}
 	if opts.WorkflowFile != "" {
 		args = append(args, "-W", ".github/workflows/"+opts.WorkflowFile)
 	}

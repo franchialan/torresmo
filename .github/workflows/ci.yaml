@@ -27,6 +27,41 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+  e2e-docker:
+    # The torresmo binary against a real Docker daemon: service DNS, replicas
+    # and port remapping, proxy, re-apply, pipelines, workflows (act),
+    # snapshots, and nothing left behind; then the tasks-api example.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install act
+        run: |
+          curl -fsSL https://github.com/nektos/act/releases/download/v0.2.99/act_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin act
+          act --version
+
+      - name: E2E tests against Docker
+        run: go test -tags=dockere2e -count=1 -v -timeout 30m ./test/e2e/
+
+      - name: Build torresmo for the example
+        run: go build -o "$RUNNER_TEMP/torresmo" ./cmd/torresmo
+
+      - name: Example tasks-api (all, deploy, undeploy, down)
+        working-directory: examples/tasks-api
+        run: |
+          export TORRESMO="$RUNNER_TEMP/torresmo"
+          KEEP=1 ./torresmo.sh all
+          ./torresmo.sh deploy
+          ./torresmo.sh undeploy
+          ./torresmo.sh down
+
   example:
     runs-on: ubuntu-latest
     defaults:

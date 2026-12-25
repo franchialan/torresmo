@@ -38,11 +38,11 @@ func TestActFlags(t *testing.T) {
 		Env:          map[string]string{"Z": "z", "Y": "y"},
 		Network:      "torresmo-dev",
 	}), " ")
-	want := "-W .github/workflows/ci.yml -j integration -s A=1 -s B=2 --env Y=y --env Z=z --network torresmo-dev"
+	want := "--rm -W .github/workflows/ci.yml -j integration -s A=1 -s B=2 --env Y=y --env Z=z --network torresmo-dev"
 	if got != want {
 		t.Errorf("actFlags =\n  %s\nwant\n  %s", got, want)
 	}
-	if got := actFlags(RunOptions{}); len(got) != 0 {
-		t.Errorf("no options gave %v; act's default network must be kept", got)
+	if got := strings.Join(actFlags(RunOptions{}), " "); got != "--rm" {
+		t.Errorf("no options gave %q, want only --rm (act's default network is kept)", got)
 	}
 }
