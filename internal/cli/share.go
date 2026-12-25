@@ -55,12 +55,17 @@ var shareExportCmd = &cobra.Command{
 				continue // a failed install is not part of the environment
 			}
 			var config map[string]string
+			var args []string
 			_ = json.Unmarshal([]byte(a.Config), &config)
+			_ = json.Unmarshal([]byte(a.Args), &args)
+			// Init steps are not recorded: they live in the environment file,
+			// which is what should be shared.
 			addonRefs = append(addonRefs, v1.AddonRef{
 				Name:      a.Name,
 				Version:   a.Version,
 				Namespace: a.Namespace,
 				Config:    config,
+				Args:      args,
 			})
 		}
 

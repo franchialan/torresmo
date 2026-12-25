@@ -45,6 +45,20 @@ type AddonRef struct {
 	Version   string            `yaml:"version,omitempty" json:"version,omitempty"`
 	Namespace string            `yaml:"namespace,omitempty" json:"namespace,omitempty"`
 	Config    map[string]string `yaml:"config,omitempty" json:"config,omitempty"`
+	// Args are extra arguments for the addon's server (e.g. "-c",
+	// "max_connections=300" for Postgres); only some addons accept them.
+	Args []string `yaml:"args,omitempty" json:"args,omitempty"`
+	// Init steps run inside the addon's pod once it is ready, when `up`
+	// installs it.
+	Init []InitStep `yaml:"init,omitempty" json:"init,omitempty"`
+}
+
+// InitStep is a command run inside an addon's pod with `sh -c`.
+type InitStep struct {
+	Run string `yaml:"run" json:"run"`
+	// Stdin is a local file, relative to the environment file, sent to the
+	// command's standard input (e.g. a SQL script for psql).
+	Stdin string `yaml:"stdin,omitempty" json:"stdin,omitempty"`
 }
 
 type ClusterStatus struct {

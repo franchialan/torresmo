@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/torresmo-dev/torresmo/internal/storage"
 
@@ -54,6 +55,15 @@ func New(dbPath string) (*Store, error) {
 	}
 
 	return s, nil
+}
+
+// addColumn adds a column to an existing table, unless it is already there.
+func (s *Store) addColumn(table, column, definition string) error {
+	_, err := s.db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		return fmt.Errorf("adding column %s.%s: %w", table, column, err)
+	}
+	return nil
 }
 
 func (s *Store) migrate() error {
@@ -200,6 +210,10 @@ func (s *Store) migrate() error {
 
 	if _, err := s.db.Exec(addonsTable); err != nil {
 		return fmt.Errorf("creating addons table: %w", err)
+	}
+	// Added in v0.9; databases created earlier get the column here.
+	if err := s.addColumn("addons", "args", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
 	}
 
 	const pipelineRunsTable = `
@@ -989,12 +1003,13 @@ func (s *Store) scanEvents(ctx context.Context, query string, args ...any) ([]st
 func (s *Store) SaveAddon(ctx context.Context, addon *storage.AddonRecord) error {
 	const q = `
 		INSERT INTO addons
-			(name, cluster_name, namespace, version, phase, config, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			(name, cluster_name, namespace, version, phase, config, args, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(cluster_name, namespace, name) DO UPDATE SET
 			version = excluded.version,
 			phase = excluded.phase,
 			config = excluded.config,
+			args = excluded.args,
 			updated_at = excluded.updated_at`
 
 	_, err := s.db.ExecContext(ctx, q,
@@ -1004,6 +1019,7 @@ func (s *Store) SaveAddon(ctx context.Context, addon *storage.AddonRecord) error
 		addon.Version,
 		addon.Phase,
 		addon.Config,
+		jsonOr(addon.Args, "[]"),
 		addon.CreatedAt,
 		addon.UpdatedAt,
 	)
@@ -1015,7 +1031,7 @@ func (s *Store) SaveAddon(ctx context.Context, addon *storage.AddonRecord) error
 
 func (s *Store) GetAddon(ctx context.Context, clusterName, namespace, name string) (*storage.AddonRecord, error) {
 	const q = `
-		SELECT name, cluster_name, namespace, version, phase, config, created_at, updated_at
+		SELECT name, cluster_name, namespace, version, phase, config, args, created_at, updated_at
 		FROM addons WHERE cluster_name = ? AND namespace = ? AND name = ?`
 
 	var a storage.AddonRecord
@@ -1026,6 +1042,7 @@ func (s *Store) GetAddon(ctx context.Context, clusterName, namespace, name strin
 		&a.Version,
 		&a.Phase,
 		&a.Config,
+		&a.Args,
 		&a.CreatedAt,
 		&a.UpdatedAt,
 	)
@@ -1040,7 +1057,7 @@ func (s *Store) GetAddon(ctx context.Context, clusterName, namespace, name strin
 
 func (s *Store) ListAddons(ctx context.Context, clusterName string) ([]storage.AddonRecord, error) {
 	const q = `
-		SELECT name, cluster_name, namespace, version, phase, config, created_at, updated_at
+		SELECT name, cluster_name, namespace, version, phase, config, args, created_at, updated_at
 		FROM addons WHERE cluster_name = ? ORDER BY namespace, name`
 
 	rows, err := s.db.QueryContext(ctx, q, clusterName)
@@ -1059,6 +1076,7 @@ func (s *Store) ListAddons(ctx context.Context, clusterName string) ([]storage.A
 			&a.Version,
 			&a.Phase,
 			&a.Config,
+			&a.Args,
 			&a.CreatedAt,
 			&a.UpdatedAt,
 		); err != nil {
@@ -1324,4 +1342,12 @@ func (s *Store) ListWorkflowRuns(ctx context.Context, limit int) ([]storage.Work
 
 func (s *Store) Close() error {
 	return s.db.Close()
+}
+
+// jsonOr returns v, or def when v is empty, for JSON columns with a default.
+func jsonOr(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }

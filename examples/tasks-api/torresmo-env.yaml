@@ -1,5 +1,7 @@
 # Local test environment for tasks-api: `torresmo up -f torresmo-env.yaml`
-# (./torresmo.sh up does it, plus the initialization steps).
+# (./torresmo.sh up). `up` waits until every service accepts connections,
+# then runs the init steps of the addons it installs; running it again
+# reuses the environment and does not repeat them.
 apiVersion: torresmo.io/v1
 kind: Environment
 metadata:
@@ -11,10 +13,17 @@ spec:
         user: tasks
         password: tasks
         database: tasks
+      # Extra arguments for the server. (The API creates its own table.)
+      args: ["-c", "max_connections=200"]
     - name: redis
     - name: localstack
       config:
         services: s3
+      init:
+        - run: awslocal s3 mb s3://tasks-attachments
     - name: vault
       config:
         root_token: root
+      init:
+        # The API reads its token from here at start-up.
+        - run: vault kv put secret/tasks-api api_token=local-dev-token

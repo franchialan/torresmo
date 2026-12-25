@@ -2,7 +2,7 @@
 # torresmo.sh: local test environment for tasks-api, built with Torresmo.
 #
 #   ./torresmo.sh check   check the prerequisites (Docker, Torresmo, Go, free ports)
-#   ./torresmo.sh up      start Postgres, Redis, LocalStack and Vault, and initialize them
+#   ./torresmo.sh up      start Postgres, Redis, LocalStack and Vault (torresmo up)
 #   ./torresmo.sh run     run the API on http://127.0.0.1:8080 against the environment
 #   ./torresmo.sh test    run the integration tests against the environment
 #   ./torresmo.sh down    remove the environment, leaving nothing behind
@@ -16,7 +16,6 @@
 #
 # Settings (environment variables):
 #   TORRESMO          torresmo binary (default: torresmo)
-#   TASKS_API_TOKEN   API token stored in Vault (default: local-dev-token)
 #   APP_PORT          port of the API for `run` (default: 8080, or the next free one)
 #   TORRESMO_INSTALL  1 = install or upgrade Torresmo with Homebrew without asking
 #   KEEP              1 = `all` keeps the environment at the end
@@ -26,7 +25,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 TORRESMO=${TORRESMO:-torresmo}
-TOKEN=${TASKS_API_TOKEN:-local-dev-token}
+TOKEN=local-dev-token # written to Vault by the init step in torresmo-env.yaml
 ENV_FILE=torresmo-env.yaml
 CLUSTER=$(awk '/^metadata:/ {m = 1} m && /name:/ {print $2; exit}' "$ENV_FILE")
 MIN_TORRESMO=0.9.0
@@ -138,45 +137,13 @@ check() {
 
 # --- up ----------------------------------------------------------------------
 
-# in_pod POD CMD...: run a command in a pod of the environment, quietly.
-in_pod() {
-	local pod=$1
-	shift
-	"$TORRESMO" exec --cluster "$CLUSTER" "$pod" -- "$@" >/dev/null 2>&1
-}
-
-wait_for() {
-	local what=$1 pod=$2
-	shift 2
-	local deadline=$((SECONDS + READY_TIMEOUT))
-	until in_pod "$pod" "$@"; do
-		((SECONDS < deadline)) || fail "$what was not ready after ${READY_TIMEOUT}s (torresmo logs --cluster $CLUSTER $pod)"
-		sleep 2
-	done
-	ok "$what is ready"
-}
-
+# torresmo up creates the environment, or reuses it and installs what is
+# missing; it waits until every service accepts connections and runs the
+# init steps of torresmo-env.yaml (S3 bucket, Vault secret) for the addons it
+# installs. The API creates its own table on start-up.
 up() {
 	step "Starting the environment \"$CLUSTER\""
-	if cluster_exists; then
-		ok "environment already exists; reusing it (./torresmo.sh down to start over)"
-	else
-		"$TORRESMO" up -f "$ENV_FILE"
-	fi
-
-	step "Waiting for the services"
-	wait_for Postgres postgres-0 pg_isready -U tasks -d tasks
-	wait_for Redis redis-0 redis-cli ping
-	wait_for LocalStack localstack-0 awslocal s3api list-buckets
-	wait_for Vault vault-0 vault status
-
-	step "Initializing"
-	in_pod localstack-0 sh -c "awslocal s3api head-bucket --bucket $BUCKET || awslocal s3 mb s3://$BUCKET" ||
-		fail "could not create the S3 bucket $BUCKET"
-	ok "S3 bucket $BUCKET"
-	in_pod vault-0 vault kv put "$SECRET_PATH" "api_token=$TOKEN" || fail "could not write $SECRET_PATH to Vault"
-	ok "Vault secret $SECRET_PATH (api_token)"
-	ok "the tables are created by the API itself on start-up"
+	"$TORRESMO" up -f "$ENV_FILE"
 }
 
 # --- run / test ----------------------------------------------------------------
@@ -425,7 +392,7 @@ all() {
 	return "$status"
 }
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
 check) check ;;

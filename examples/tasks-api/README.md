@@ -61,9 +61,9 @@ If port 8080 is taken, `run` picks the next free port and prints it; `APP_PORT=9
 
 | Step | Torresmo |
 |---|---|
-| Start the services | `torresmo up -f torresmo-env.yaml` creates the environment `tasks-api` with the four addons ([`torresmo-env.yaml`](torresmo-env.yaml)) |
-| Wait until they are ready | `torresmo exec` runs `pg_isready`, `redis-cli ping`, `awslocal` and `vault status` inside each service |
-| Initialize | `torresmo exec` creates the S3 bucket and writes the token to Vault (the API creates its own table) |
+| Start the services | `torresmo up -f torresmo-env.yaml` creates the environment `tasks-api` with the four addons ([`torresmo-env.yaml`](torresmo-env.yaml)); Postgres gets extra server `args` |
+| Wait until they are ready | `torresmo up` waits until every service accepts connections at its name |
+| Initialize | the `init` steps of `torresmo-env.yaml` run inside the services: `awslocal` creates the S3 bucket, `vault kv put` writes the token (the API creates its own table). They run when `up` installs the addon, not again when it reuses the environment |
 | Reach them from your machine | `torresmo proxy --auto --env` forwards each service to `127.0.0.1` and prints `POSTGRES_HOST`, `POSTGRES_PORT`, …; the script turns them into the variables the API reads ([`config.go`](config.go)) |
 | Clean up | `torresmo delete cluster tasks-api`; the script then checks that no container, network or volume is left |
 
@@ -117,12 +117,11 @@ Each target runs in a fresh `golang` container. The `integration` target lists t
 | Variable | Default | |
 |---|---|---|
 | `TORRESMO` | `torresmo` | Torresmo binary |
-| `TASKS_API_TOKEN` | `local-dev-token` | API token written to Vault by `up` |
 | `APP_PORT` | 8080, or the next free one | port of the API for `run` |
 | `TORRESMO_INSTALL` | | `1` installs or upgrades Torresmo with Homebrew without asking |
 | `KEEP` | | `1`: `all` keeps the environment at the end |
 | `VERBOSE` | | `1`: verbose test output |
-| `READY_TIMEOUT` | `180` | seconds to wait for each service |
+| `READY_TIMEOUT` | `180` | seconds `deploy` waits for the API's pods |
 
 The API itself reads `DATABASE_URL`, `REDIS_ADDR`, `AWS_ENDPOINT_URL`, `S3_BUCKET`, `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_SECRET_PATH` and `LISTEN_ADDR` ([`config.go`](config.go)), so it runs the same way against any other environment.
 

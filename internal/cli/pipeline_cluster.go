@@ -2,7 +2,7 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/torresmo-dev/torresmo/internal/addon"
 	"github.com/torresmo-dev/torresmo/internal/network"
+	"github.com/torresmo-dev/torresmo/internal/orchestrator"
 	"github.com/torresmo-dev/torresmo/internal/pipeline"
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
@@ -131,39 +132,25 @@ func ensureAddons(ctx context.Context, clusterName string, names []string) error
 		}
 	}
 	for _, name := range names {
-		if err := waitAddonReady(ctx, store, clusterName, name); err != nil {
+		if err := waitAddonReady(ctx, clusterName, name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// waitAddonReady waits until every port of the addon's service accepts TCP
-// connections at the service name, as pipeline steps will reach it.
-func waitAddonReady(ctx context.Context, store storage.Store, clusterName, name string) error {
-	svc, err := store.GetService(ctx, clusterName, "default", name)
-	if err != nil {
-		return nil // addons without a service have nothing to wait for
-	}
-	rt, err := getRuntime()
+// waitAddonReady waits until the addon's service accepts connections at its
+// name, as pipeline steps will reach it.
+func waitAddonReady(ctx context.Context, clusterName, name string) error {
+	o, err := getOrchestrator()
 	if err != nil {
 		return err
 	}
-
-	var ports []struct {
-		Port       int `json:"port"`
-		TargetPort int `json:"targetPort"`
+	err = o.WaitServiceReady(ctx, clusterName, "default", name, addonReadyTimeout)
+	if errors.Is(err, orchestrator.ErrNotFound) {
+		return nil // addons without a service have nothing to wait for
 	}
-	_ = json.Unmarshal([]byte(svc.Ports), &ports)
-	var targets []network.Endpoint
-	for _, p := range ports {
-		port := p.Port // clients connect to the service port, even when it is remapped
-		if port == 0 {
-			port = p.TargetPort
-		}
-		targets = append(targets, network.Endpoint{Host: svc.Name + "." + svc.Namespace, Port: port})
-	}
-	if err := network.NewProber(rt).WaitTCP(ctx, clusterName, targets, addonReadyTimeout); err != nil {
+	if err != nil {
 		return fmt.Errorf("addon %q is not ready: %w", name, err)
 	}
 	return nil

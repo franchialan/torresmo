@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -1198,5 +1199,67 @@ func TestSaveAndListPipelineTargets(t *testing.T) {
 	}
 	if got[0].Status != "success" {
 		t.Errorf("first target status = %q, want success", got[0].Status)
+	}
+}
+
+func TestAddonArgsRoundTrip(t *testing.T) {
+	s := setupTestDB(t)
+	ctx := context.Background()
+	if err := s.SaveCluster(ctx, makeCluster("dev", time.Now().Unix())); err != nil {
+		t.Fatal(err)
+	}
+	rec := &storage.AddonRecord{Name: "postgres", ClusterName: "dev", Namespace: "default", Version: "16", Phase: "Running", Config: "{}", Args: `["-c","max_connections=300"]`}
+	if err := s.SaveAddon(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetAddon(ctx, "dev", "default", "postgres")
+	if err != nil || got.Args != rec.Args {
+		t.Fatalf("GetAddon args = %q, %v; want %q", got.Args, err, rec.Args)
+	}
+	list, _ := s.ListAddons(ctx, "dev")
+	if len(list) != 1 || list[0].Args != rec.Args {
+		t.Errorf("ListAddons = %+v", list)
+	}
+	// A record saved without args reads back as an empty list.
+	_ = s.SaveAddon(ctx, &storage.AddonRecord{Name: "redis", ClusterName: "dev", Namespace: "default", Phase: "Running", Config: "{}"})
+	if got, _ := s.GetAddon(ctx, "dev", "default", "redis"); got.Args != "[]" {
+		t.Errorf("args without a value = %q, want []", got.Args)
+	}
+}
+
+// Databases created before v0.9 have no args column; opening one adds it.
+func TestOpeningAnOldDatabaseAddsTheArgsColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE clusters (name TEXT PRIMARY KEY, runtime TEXT NOT NULL, profile TEXT NOT NULL DEFAULT 'standard', phase TEXT NOT NULL DEFAULT 'Creating', node_count INTEGER NOT NULL DEFAULT 0, ready_nodes INTEGER NOT NULL DEFAULT 0, pod_cidr TEXT NOT NULL DEFAULT '10.244.0.0/16', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+		`CREATE TABLE addons (name TEXT NOT NULL, cluster_name TEXT NOT NULL, namespace TEXT NOT NULL DEFAULT 'default', version TEXT NOT NULL DEFAULT 'latest', phase TEXT NOT NULL DEFAULT 'Installing', config TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (cluster_name, namespace, name))`,
+		`INSERT INTO clusters (name, runtime, created_at, updated_at) VALUES ('dev', 'docker', 0, 0)`,
+		`INSERT INTO addons (name, cluster_name, created_at, updated_at) VALUES ('redis', 'dev', 0, 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	_ = old.Close()
+
+	s, err := New(path)
+	if err != nil {
+		t.Fatalf("opening a pre-v0.9 database: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	got, err := s.GetAddon(context.Background(), "dev", "default", "redis")
+	if err != nil || got.Args != "[]" {
+		t.Errorf("old addon = %+v, %v; want args []", got, err)
+	}
+	// Opening it again must not fail on the existing column.
+	_ = s.Close()
+	if s2, err := New(path); err != nil {
+		t.Errorf("reopening: %v", err)
+	} else {
+		_ = s2.Close()
 	}
 }

@@ -53,7 +53,7 @@ func (r *Redis) Install(ctx context.Context, opts addon.InstallOptions) error {
 				{
 					Name:    "redis",
 					Image:   image,
-					Command: []string{"redis-server", "--maxmemory", maxMemory, "--maxmemory-policy", "allkeys-lru"},
+					Command: append([]string{"redis-server", "--maxmemory", maxMemory, "--maxmemory-policy", "allkeys-lru"}, opts.Args...),
 					Ports: []v1.PortSpec{
 						{ContainerPort: 6379, Protocol: "tcp"},
 					},
@@ -99,3 +99,6 @@ func (r *Redis) Status(ctx context.Context, clusterName, namespace string) (stri
 	}
 	return pod.Phase, nil
 }
+
+// AcceptsArgs: extra arguments go to redis-server, e.g. "--appendonly", "yes".
+func (r *Redis) AcceptsArgs() bool { return true }

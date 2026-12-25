@@ -29,6 +29,7 @@ type MockRuntime struct {
 type ExecCall struct {
 	ContainerID string
 	Cmd         []string
+	Stdin       string // what the caller sent to the command's standard input
 }
 
 type mockNetwork struct {
@@ -256,11 +257,15 @@ func (m *MockRuntime) InspectContainer(_ context.Context, id string) (*Container
 	}, nil
 }
 
-func (m *MockRuntime) ExecInContainer(_ context.Context, id string, cmd []string, _ ExecOptions) (*ExecResult, error) {
+func (m *MockRuntime) ExecInContainer(_ context.Context, id string, cmd []string, opts ExecOptions) (*ExecResult, error) {
+	var stdin []byte
+	if opts.Stdin != nil {
+		stdin, _ = io.ReadAll(opts.Stdin)
+	}
 	m.mu.Lock()
 	_, ok := m.containers[id]
 	if ok {
-		m.execs = append(m.execs, ExecCall{ContainerID: id, Cmd: append([]string(nil), cmd...)})
+		m.execs = append(m.execs, ExecCall{ContainerID: id, Cmd: append([]string(nil), cmd...), Stdin: string(stdin)})
 	}
 	onExec := m.onExec
 	m.mu.Unlock()
@@ -516,6 +521,20 @@ func (m *MockRuntime) OnExec(fn func(id string, cmd []string) *ExecResult) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onExec = fn
+}
+
+// ExecStdins returns what each command run in a container got on stdin,
+// oldest first (test helper).
+func (m *MockRuntime) ExecStdins(id string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, e := range m.execs {
+		if e.ContainerID == id {
+			out = append(out, e.Stdin)
+		}
+	}
+	return out
 }
 
 // ExecCalls returns the commands run in a container, oldest first (test helper).

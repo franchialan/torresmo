@@ -160,6 +160,7 @@ type AddonRecord struct {
 	Version     string
 	Phase       string // Installing, Running, Failed, Stopped
 	Config      string // JSON-encoded map[string]string
+	Args        string // JSON-encoded []string: extra arguments for the addon's server
 	CreatedAt   int64
 	UpdatedAt   int64
 }
