@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted** |
+| Status | **Implemented** (#12–#15, #17, #20, #21; user docs in [Environments](../docs/environments.md)) |
 | Target | v0.9 (everything lands before v1.0) |
 | Scope | Runtime, orchestrator, network, cluster, CLI |
 

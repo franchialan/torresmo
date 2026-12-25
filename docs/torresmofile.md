@@ -374,6 +374,8 @@ target "integration-test" {
 }
 ```
 
+Addons installed by a pipeline use their default configuration. When they need config, server args or init steps (a schema, a bucket, a secret), set up the environment with `torresmo up` ([Environments](environments.md)) and run the pipeline with `--cluster`: addons that are already running are reused as they are.
+
 See the [Addons documentation](addons.md) for the full list of available addons.
 
 ---
