@@ -56,6 +56,18 @@ type env struct {
 // that no container, network or volume created during the test is left.
 func newEnv(t *testing.T, cluster string, addons ...string) *env {
 	t.Helper()
+	e := envFor(t, cluster)
+	e.must("create", "cluster", "--name", cluster)
+	for _, a := range addons {
+		e.must("addon", "install", a, "--cluster", cluster)
+	}
+	return e
+}
+
+// envFor registers the cleanup and leftover check of a cluster the test
+// creates itself (e.g. with up).
+func envFor(t *testing.T, cluster string) *env {
+	t.Helper()
 	before := dockerObjects(t)
 	e := &env{t: t, home: t.TempDir(), cluster: cluster}
 	t.Cleanup(func() {
@@ -67,10 +79,6 @@ func newEnv(t *testing.T, cluster string, addons ...string) *env {
 			return nil
 		})
 	})
-	e.must("create", "cluster", "--name", cluster)
-	for _, a := range addons {
-		e.must("addon", "install", a, "--cluster", cluster)
-	}
 	return e
 }
 
@@ -499,5 +507,82 @@ func TestSnapshotRestore(t *testing.T) {
 	e.waitRunning("default", "redis-0")
 	if out, err := e.sh("default", "redis-0", "redis-cli ping"); err != nil || out != "PONG" {
 		t.Errorf("restored redis: %q %v", out, err)
+	}
+}
+
+// up waits for the addons, applies server args and runs init steps (with a
+// stdin file) once; running it again reuses the environment without
+// repeating them. A failing step fails up with its output.
+func TestUpWithInitAndArgs(t *testing.T) {
+	e := envFor(t, "e2e-up")
+	dir := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("init.sql", "CREATE TABLE runs (n int); INSERT INTO runs VALUES (1);\n")
+	write("env.yaml", `apiVersion: torresmo.io/v1
+kind: Environment
+metadata: {name: e2e-up}
+spec:
+  addons:
+    - name: postgres
+      config: {user: app, password: app, database: app}
+      args: ["-c", "max_connections=123"]
+      init:
+        - run: psql -U app -d app -v ON_ERROR_STOP=1
+          stdin: init.sql
+    - name: redis
+      init:
+        - run: redis-cli set seeded yes
+`)
+	up := func(file string) (string, error) {
+		c := e.cmd("up", "-f", filepath.Join(dir, file))
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+
+	if out, err := up("env.yaml"); err != nil {
+		t.Fatalf("up: %v\n%s", err, out)
+	}
+	// up returned, so the services accept connections already.
+	if out, err := e.sh("default", "postgres-0", "psql -U app -d app -tAc 'show max_connections'"); err != nil || out != "123" {
+		t.Errorf("max_connections = %q %v, want 123 (args)", out, err)
+	}
+	count := func() string {
+		out, _ := e.sh("default", "postgres-0", "psql -U app -d app -tAc 'select count(*) from runs'")
+		return out
+	}
+	if got := count(); got != "1" {
+		t.Errorf("rows from init.sql = %q, want 1", got)
+	}
+	if out, err := e.sh("default", "redis-0", "redis-cli get seeded"); err != nil || out != "yes" {
+		t.Errorf("redis init: %q %v", out, err)
+	}
+
+	out, err := up("env.yaml")
+	if err != nil {
+		t.Fatalf("second up: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "reusing it") || !strings.Contains(out, "postgres already installed") {
+		t.Errorf("second up did not reuse the environment:\n%s", out)
+	}
+	if got := count(); got != "1" {
+		t.Errorf("rows after a second up = %q, want 1 (init must not run again)", got)
+	}
+
+	write("bad.yaml", `apiVersion: torresmo.io/v1
+kind: Environment
+metadata: {name: e2e-up}
+spec:
+  addons:
+    - name: vault
+      init:
+        - run: echo broken-step; exit 7
+`)
+	out, err = up("bad.yaml")
+	if err == nil || !strings.Contains(out, "exited with code 7") || !strings.Contains(out, "broken-step") {
+		t.Errorf("a failing init step: err=%v\n%s", err, out)
 	}
 }

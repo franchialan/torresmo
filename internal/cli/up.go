@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
 	"github.com/torresmo-dev/torresmo/internal/addon"
 	"github.com/torresmo-dev/torresmo/internal/cluster"
+	"github.com/torresmo-dev/torresmo/internal/orchestrator"
 )
 
 var upCmd = &cobra.Command{
@@ -70,10 +72,12 @@ func runUp(ctx context.Context, file string) error {
 		addonRefs = appendAddonIfMissing(addonRefs, a)
 	}
 
-	mgr, _, err := initDeps()
+	mgr, store, err := initDeps()
 	if err != nil {
 		return err
 	}
+	// Relative paths in the file (manifests, init stdin) are relative to it.
+	base := filepath.Dir(file)
 
 	fmt.Printf("🐷 Setting up environment %q...\n", clusterName)
 	fmt.Printf("   Profile: %s\n", profileName)
@@ -86,12 +90,24 @@ func runUp(ctx context.Context, file string) error {
 	}
 	fmt.Println()
 
-	fmt.Printf("Creating cluster %q...\n", clusterName)
-	if err := mgr.CreateCluster(ctx, clusterName, profileName, podCIDR); err != nil {
-		return fmt.Errorf("failed to create cluster: %w", err)
+	// An existing environment is reused: only what is missing is installed,
+	// and init steps run only for addons installed now.
+	if existing, err := mgr.GetCluster(ctx, clusterName); err == nil {
+		if err := refuseLegacyCluster(clusterName); err != nil {
+			return err
+		}
+		fmt.Printf("✓ Cluster %q exists; reusing it (only what is missing is installed)\n", clusterName)
+		if existing.Profile != profileName {
+			fmt.Fprintf(os.Stderr, "⚠ the cluster uses profile %q, not %q; recreate it to change the profile\n", existing.Profile, profileName)
+		}
+	} else {
+		fmt.Printf("Creating cluster %q...\n", clusterName)
+		if err := mgr.CreateCluster(ctx, clusterName, profileName, podCIDR); err != nil {
+			return fmt.Errorf("failed to create cluster: %w", err)
+		}
+		fmt.Printf("✓ Cluster %q is ready!\n", clusterName)
 	}
 	_ = cluster.SetContext(clusterName)
-	fmt.Printf("✓ Cluster %q is ready!\n", clusterName)
 	fmt.Printf("  Context set to %s\n", cluster.ContextName(clusterName))
 
 	failures := 0
@@ -100,31 +116,69 @@ func runUp(ctx context.Context, file string) error {
 		if err != nil {
 			return fmt.Errorf("initializing addon registry: %w", err)
 		}
+		o, err := getOrchestrator()
+		if err != nil {
+			return err
+		}
+
 		fmt.Println()
+		var ready []v1.AddonRef           // installed, to wait for
+		installedNow := map[string]bool{} // namespace/name: init runs for these
 		for _, ref := range addonRefs {
-			ns := ref.Namespace
-			if ns == "" {
-				ns = "default"
+			ns := addonNamespace(ref)
+			if rec, err := store.GetAddon(ctx, clusterName, ns, ref.Name); err == nil && rec.Phase == "Running" {
+				if a, err := registry.Get(ref.Name); err == nil && addonRunning(ctx, a, clusterName, ns) {
+					fmt.Printf("  ✓ %s already installed\n", ref.Name)
+					ready = append(ready, ref)
+					continue
+				}
 			}
-			version := ref.Version
 			fmt.Printf("  Installing addon %q", ref.Name)
-			if version != "" {
-				fmt.Printf(" (version %s)", version)
+			if ref.Version != "" {
+				fmt.Printf(" (version %s)", ref.Version)
 			}
 			fmt.Printf(" in namespace %q...\n", ns)
-
 			err := registry.Install(ctx, ref.Name, addon.InstallOptions{
 				ClusterName: clusterName,
 				Namespace:   ns,
-				Version:     version,
+				Version:     ref.Version,
 				Config:      ref.Config,
+				Args:        ref.Args,
 			})
 			if err != nil {
 				fmt.Printf("  ✗ Failed to install %q: %v\n", ref.Name, err)
 				failures++
-			} else {
-				fmt.Printf("  ✓ %s installed\n", ref.Name)
+				continue
 			}
+			fmt.Printf("  ✓ %s installed\n", ref.Name)
+			ready = append(ready, ref)
+			installedNow[ns+"/"+ref.Name] = true
+		}
+
+		// Every addon is ready before any init step runs, so a step may use
+		// another addon.
+		fmt.Println()
+		var initialize []v1.AddonRef
+		for _, ref := range ready {
+			ns := addonNamespace(ref)
+			if err := o.WaitServiceReady(ctx, clusterName, ns, ref.Name, addonReadyTimeout); err != nil && !errors.Is(err, orchestrator.ErrNotFound) {
+				fmt.Printf("  ✗ %s is not ready: %v\n", ref.Name, err)
+				failures++
+				continue
+			}
+			fmt.Printf("  ✓ %s is ready\n", ref.Name)
+			if installedNow[ns+"/"+ref.Name] && len(ref.Init) > 0 {
+				initialize = append(initialize, ref)
+			}
+		}
+		for _, ref := range initialize {
+			fmt.Printf("  Initializing %s...\n", ref.Name)
+			if err := addon.RunInit(ctx, o, clusterName, addonNamespace(ref), ref.Name, ref.Init, base, os.Stdout); err != nil {
+				fmt.Printf("  ✗ %v\n", err)
+				failures++
+				continue
+			}
+			fmt.Printf("  ✓ %s initialized\n", ref.Name)
 		}
 	}
 
@@ -134,8 +188,6 @@ func runUp(ctx context.Context, file string) error {
 			return err
 		}
 		fmt.Println()
-		// Manifest paths are relative to the environment file, so it works from any directory.
-		base := filepath.Dir(file)
 		for _, m := range env.Spec.Manifests {
 			path := m
 			if !filepath.IsAbs(path) {
@@ -157,6 +209,18 @@ func runUp(ctx context.Context, file string) error {
 	}
 	fmt.Printf("🐷 Environment %q is ready!\n", clusterName)
 	return nil
+}
+
+func addonRunning(ctx context.Context, a addon.Addon, clusterName, namespace string) bool {
+	status, err := a.Status(ctx, clusterName, namespace)
+	return err == nil && status == "Running"
+}
+
+func addonNamespace(ref v1.AddonRef) string {
+	if ref.Namespace == "" {
+		return "default"
+	}
+	return ref.Namespace
 }
 
 func appendAddonIfMissing(refs []v1.AddonRef, ref v1.AddonRef) []v1.AddonRef {

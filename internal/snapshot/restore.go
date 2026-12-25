@@ -108,9 +108,11 @@ func (r *Restorer) restoreAddons(ctx context.Context, snap *Snapshot, clusterNam
 			continue
 		}
 		var config map[string]string
+		var args []string
 		_ = json.Unmarshal([]byte(a.Config), &config)
+		_ = json.Unmarshal([]byte(a.Args), &args)
 		if err := r.Addons.Install(ctx, a.Name, addon.InstallOptions{
-			ClusterName: clusterName, Namespace: a.Namespace, Version: a.Version, Config: config,
+			ClusterName: clusterName, Namespace: a.Namespace, Version: a.Version, Config: config, Args: args,
 		}); err != nil {
 			rep.fail("addon", a.Namespace, a.Name, err)
 			continue

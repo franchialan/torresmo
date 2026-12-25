@@ -40,6 +40,13 @@ type InstallOptions struct {
 	Namespace   string
 	Version     string
 	Config      map[string]string
+	Args        []string // extra server arguments; see ArgsAccepter
+}
+
+// ArgsAccepter is implemented by addons whose server takes extra arguments
+// (InstallOptions.Args). Installing another addon with Args fails.
+type ArgsAccepter interface {
+	AcceptsArgs() bool
 }
 
 type UninstallOptions struct {

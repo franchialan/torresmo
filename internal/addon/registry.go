@@ -86,6 +86,11 @@ func (r *Registry) Install(ctx context.Context, name string, opts InstallOptions
 	if opts.Version == "" {
 		opts.Version = addon.DefaultVersion()
 	}
+	if len(opts.Args) > 0 {
+		if a, ok := addon.(ArgsAccepter); !ok || !a.AcceptsArgs() {
+			return fmt.Errorf("addon %q does not accept args", name)
+		}
+	}
 
 	if existing, err := r.store.GetAddon(ctx, opts.ClusterName, opts.Namespace, name); err == nil && existing.Phase == "Running" {
 		// Reinstalling is allowed when the recorded pod failed or is gone.
@@ -96,6 +101,7 @@ func (r *Registry) Install(ctx context.Context, name string, opts InstallOptions
 	}
 
 	configJSON, _ := json.Marshal(opts.Config)
+	argsJSON, _ := json.Marshal(opts.Args)
 	now := time.Now().Unix()
 	rec := &storage.AddonRecord{
 		Name:        name,
@@ -104,6 +110,7 @@ func (r *Registry) Install(ctx context.Context, name string, opts InstallOptions
 		Version:     opts.Version,
 		Phase:       "Installing",
 		Config:      string(configJSON),
+		Args:        string(argsJSON),
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}

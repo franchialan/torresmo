@@ -61,6 +61,8 @@ func (p *Postgres) Install(ctx context.Context, opts addon.InstallOptions) error
 				{
 					Name:  "postgres",
 					Image: image,
+					// The image's entrypoint runs its argv; "postgres" is its default command.
+					Args: append([]string{"postgres"}, opts.Args...),
 					Ports: []v1.PortSpec{
 						{ContainerPort: 5432, Protocol: "tcp"},
 					},
@@ -111,3 +113,6 @@ func (p *Postgres) Status(ctx context.Context, clusterName, namespace string) (s
 	}
 	return pod.Phase, nil
 }
+
+// AcceptsArgs: extra arguments go to the postgres server, e.g. "-c", "max_connections=300".
+func (p *Postgres) AcceptsArgs() bool { return true }
