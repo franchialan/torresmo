@@ -228,8 +228,9 @@ func (m *Manager) DeleteCluster(ctx context.Context, name string) error {
 		"torresmo.dev/cluster": name,
 	})
 	if err == nil {
+		// Removed without a graceful stop: the whole environment goes away,
+		// volumes included, so there is nothing to shut down cleanly for.
 		for _, c := range containers {
-			_ = m.runtime.StopContainer(ctx, c.ID, 10)
 			_ = m.runtime.RemoveContainer(ctx, c.ID, true)
 		}
 	}

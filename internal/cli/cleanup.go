@@ -64,8 +64,7 @@ Examples:
 				}
 			} else {
 				for _, c := range containers {
-					fmt.Printf("  Stopping container %s (%s)...\n", c.Name, c.ID[:12])
-					_ = rt.StopContainer(ctx, c.ID, 10)
+					fmt.Printf("  Removing container %s (%s)...\n", c.Name, c.ID[:12])
 					if err := rt.RemoveContainer(ctx, c.ID, true); err != nil {
 						fmt.Printf("  ⚠ Failed to remove %s: %v\n", c.Name, err)
 						continue

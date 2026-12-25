@@ -293,6 +293,12 @@ func (o *Orchestrator) ListPods(ctx context.Context, clusterName, namespace stri
 	return pods, nil
 }
 
+// podStopGrace is how long, in seconds, a pod's process gets to exit after
+// SIGTERM before it is killed. It is short: processes that ignore SIGTERM
+// (sleep or a shell as PID 1, common in test pods) would otherwise make every
+// delete and every re-apply wait the runtime's default 10 seconds per pod.
+const podStopGrace = 3
+
 // ErrNotFound is returned (wrapped) when the requested resource does not exist.
 var ErrNotFound = errors.New("not found")
 
@@ -306,7 +312,7 @@ func (o *Orchestrator) DeletePod(ctx context.Context, clusterName, namespace, na
 	}
 
 	if pod.ContainerID != "" {
-		_ = o.runtime.StopContainer(ctx, pod.ContainerID, 10)
+		_ = o.runtime.StopContainer(ctx, pod.ContainerID, podStopGrace)
 		if err := o.runtime.RemoveContainer(ctx, pod.ContainerID, true); err != nil && !isNoSuchContainer(err.Error()) {
 			return fmt.Errorf("removing pod %q: %w", name, err)
 		}
