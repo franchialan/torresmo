@@ -18,6 +18,7 @@ import (
 
 	v1 "github.com/torresmo-dev/torresmo/api/v1"
 	"github.com/torresmo-dev/torresmo/internal/network"
+	"github.com/torresmo-dev/torresmo/internal/profile"
 	"github.com/torresmo-dev/torresmo/internal/runtime"
 	"github.com/torresmo-dev/torresmo/internal/storage"
 
@@ -150,6 +151,8 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 	labels["torresmo.dev/pod"] = pod.Name
 	labels[labelSpecHash] = podSpecHash(pod)
 
+	cpu, mem := o.podLimits(ctx, clusterName)
+
 	// Ports are not published on the host: `torresmo proxy` reaches pods
 	// through the environment network.
 	cID, err := o.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
@@ -160,6 +163,8 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 		Labels:    labels,
 		Networks:  []string{envNet, nsNet},
 		Endpoints: o.podEndpoints(ctx, clusterName, namespace, pod.Name, pod.Labels),
+		CPULimit:  cpu,
+		MemLimit:  mem,
 	})
 	if err != nil {
 		return fmt.Errorf("creating container for pod %q: %w", pod.Name, err)
@@ -205,6 +210,20 @@ func (o *Orchestrator) CreatePod(ctx context.Context, clusterName string, pod *v
 	o.refreshServiceEndpoints(ctx, clusterName)
 	o.emitEvent(ctx, clusterName, namespace, "Pod", pod.Name, "Normal", "Started", fmt.Sprintf("Pod started with IP %s", podIP))
 	return nil
+}
+
+// podLimits returns the CPU and memory limits of the cluster's profile, which
+// apply to each pod. Unknown clusters or profiles get no limits.
+func (o *Orchestrator) podLimits(ctx context.Context, clusterName string) (float64, int64) {
+	cl, err := o.store.GetCluster(ctx, clusterName)
+	if err != nil {
+		return 0, 0
+	}
+	p, err := profile.Get(cl.Profile)
+	if err != nil {
+		return 0, 0
+	}
+	return p.CPU, p.Memory
 }
 
 // labelSpecHash records what a pod was created from, so re-applying an

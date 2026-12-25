@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -109,24 +108,17 @@ func (a *Agent) createCluster(ctx context.Context, intent *Intent) (string, erro
 		name = "dev"
 	}
 
-	nodes := 3
-	if n, ok := intent.Params["nodes"]; ok {
-		if v, err := strconv.Atoi(n); err == nil {
-			nodes = v
-		}
-	}
-
 	profile := "standard"
 	if p, ok := intent.Params["profile"]; ok {
 		profile = p
 	}
 
-	err := a.clusterMgr.CreateCluster(ctx, name, nodes, profile, "10.244.0.0/16")
-	if err != nil {
+	// An empty pod CIDR picks a free range, so several clusters can coexist.
+	if err := a.clusterMgr.CreateCluster(ctx, name, profile, ""); err != nil {
 		return "", err
 	}
 
-	return fmt.Sprintf("✓ Cluster %q created with %d nodes (profile: %s)", name, nodes, profile), nil
+	return fmt.Sprintf("✓ Cluster %q created (profile: %s)", name, profile), nil
 }
 
 func (a *Agent) deleteCluster(ctx context.Context, intent *Intent) (string, error) {

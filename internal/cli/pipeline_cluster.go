@@ -78,7 +78,7 @@ func (p *pipelineCluster) resolve(ctx context.Context) error {
 
 	name := fmt.Sprintf("pipeline-%d", time.Now().UnixNano()%1_000_000)
 	fmt.Printf("No cluster available, creating ephemeral cluster %q...\n", name)
-	if err := mgr.CreateCluster(ctx, name, 1, "", ""); err != nil {
+	if err := mgr.CreateCluster(ctx, name, "", ""); err != nil {
 		return fmt.Errorf("creating ephemeral cluster: %w", err)
 	}
 	p.name, p.ephemeral = name, true

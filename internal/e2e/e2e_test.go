@@ -51,7 +51,7 @@ func TestFullClusterLifecycle(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Create cluster.
-	err := mgr.CreateCluster(ctx, "e2e-test", 3, "standard", "10.244.0.0/16")
+	err := mgr.CreateCluster(ctx, "e2e-test", "standard", "10.244.0.0/16")
 	if err != nil {
 		t.Fatalf("create cluster: %v", err)
 	}
@@ -63,20 +63,17 @@ func TestFullClusterLifecycle(t *testing.T) {
 	if info.Phase != "Running" {
 		t.Errorf("expected Running, got %s", info.Phase)
 	}
-	if info.Nodes != 3 {
-		t.Errorf("expected 3 nodes, got %d", info.Nodes)
-	}
-
 	nodes, err := mgr.GetNodes(ctx, "e2e-test")
 	if err != nil {
 		t.Fatalf("get nodes: %v", err)
 	}
-	if len(nodes) != 3 {
-		t.Errorf("expected 3 nodes, got %d", len(nodes))
+	if len(nodes) != 1 || nodes[0].Name != "local" {
+		t.Errorf("nodes = %+v, want the virtual node local", nodes)
 	}
 
-	if rt.ContainerCount() != 3 {
-		t.Errorf("expected 3 containers, got %d", rt.ContainerCount())
+	// No node containers: pods are created on the host runtime on demand.
+	if rt.ContainerCount() != 0 {
+		t.Errorf("expected no containers before any pod, got %d", rt.ContainerCount())
 	}
 
 	// 2. Install addons.
@@ -105,11 +102,9 @@ func TestFullClusterLifecycle(t *testing.T) {
 		t.Errorf("expected 2 addons, got %d", len(addons))
 	}
 
-	// With DinD nodes, addon pods are created inside nodes via exec,
-	// so they don't appear as separate containers on the host.
-	// Only the 3 node containers exist on the host.
-	if rt.ContainerCount() < 3 {
-		t.Errorf("expected at least 3 containers (nodes), got %d", rt.ContainerCount())
+	// Each addon pod is a container on the host.
+	if rt.ContainerCount() != 2 {
+		t.Errorf("expected 2 containers (the addon pods), got %d", rt.ContainerCount())
 	}
 
 	// 3. Create namespace and deploy.
@@ -209,7 +204,7 @@ func TestApplyManifestFile(t *testing.T) {
 	mgr, orch, _, _, _ := setupE2E(t)
 	ctx := context.Background()
 
-	_ = mgr.CreateCluster(ctx, "manifest-test", 2, "light", "10.244.0.0/16")
+	_ = mgr.CreateCluster(ctx, "manifest-test", "light", "10.244.0.0/16")
 
 	dir := t.TempDir()
 

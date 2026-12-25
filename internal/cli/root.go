@@ -194,7 +194,47 @@ func getAddonRegistry() (*addon.Registry, error) {
 
 // resolveCluster returns the cluster name, using the flag if provided,
 // then checking the active context, then auto-selecting if there is exactly one cluster.
+// nodesIgnored explains why node counts no longer have an effect.
+const nodesIgnored = "nodes are not used since v0.9: pods run directly on the container runtime"
+
+func warnNodesIgnored(source string) {
+	fmt.Fprintf(os.Stderr, "⚠ %s: \"nodes\" is ignored (%s)\n", source, nodesIgnored)
+}
+
+// resolveCluster returns the cluster to act on (the flag, else the active
+// context, else the only cluster) and refuses clusters created before v0.9.
 func resolveCluster(flagValue string) (string, error) {
+	name, err := resolveClusterAllowLegacy(flagValue)
+	if err != nil {
+		return "", err
+	}
+	if err := refuseLegacyCluster(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// refuseLegacyCluster fails for a cluster whose pods run inside the
+// Docker-in-Docker nodes of Torresmo before v0.9, and explains how to move it.
+func refuseLegacyCluster(name string) error {
+	mgr, _, err := initDeps()
+	if err != nil {
+		return err
+	}
+	legacy, err := mgr.IsLegacy(context.Background(), name)
+	if err != nil || !legacy {
+		return nil
+	}
+	return fmt.Errorf(`cluster %q was created by Torresmo before v0.9, whose pods ran inside cluster nodes; recreate it:
+  torresmo snapshot create --cluster %[1]s --name %[1]s-pre-0.9   # its configuration: addons, deployments, services
+  torresmo delete cluster %[1]s
+  torresmo snapshot restore %[1]s-pre-0.9                           # creates the cluster again
+Container data (e.g. database contents) is not kept`, name)
+}
+
+// resolveClusterAllowLegacy is resolveCluster without the pre-v0.9 check, for
+// the commands that move such a cluster (snapshot create, share export).
+func resolveClusterAllowLegacy(flagValue string) (string, error) {
 	if flagValue != "" {
 		return flagValue, nil
 	}

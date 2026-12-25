@@ -53,16 +53,8 @@ func runUp(ctx context.Context, file string) error {
 		return fmt.Errorf("environment name is required in metadata.name")
 	}
 
-	nodeCount := 0
-	for _, n := range env.Spec.Cluster.Nodes {
-		c := n.Count
-		if c < 1 {
-			c = 1
-		}
-		nodeCount += c
-	}
-	if nodeCount < 1 {
-		nodeCount = 1
+	if len(env.Spec.Cluster.Nodes) > 0 {
+		warnNodesIgnored(file)
 	}
 
 	profileName := env.Spec.Cluster.Profile
@@ -84,7 +76,7 @@ func runUp(ctx context.Context, file string) error {
 	}
 
 	fmt.Printf("🐷 Setting up environment %q...\n", clusterName)
-	fmt.Printf("   Nodes: %d, Profile: %s\n", nodeCount, profileName)
+	fmt.Printf("   Profile: %s\n", profileName)
 	if len(addonRefs) > 0 {
 		names := make([]string, len(addonRefs))
 		for i, a := range addonRefs {
@@ -95,7 +87,7 @@ func runUp(ctx context.Context, file string) error {
 	fmt.Println()
 
 	fmt.Printf("Creating cluster %q...\n", clusterName)
-	if err := mgr.CreateCluster(ctx, clusterName, nodeCount, profileName, podCIDR); err != nil {
+	if err := mgr.CreateCluster(ctx, clusterName, profileName, podCIDR); err != nil {
 		return fmt.Errorf("failed to create cluster: %w", err)
 	}
 	_ = cluster.SetContext(clusterName)

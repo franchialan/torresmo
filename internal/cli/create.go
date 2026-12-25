@@ -28,7 +28,6 @@ var createClusterCmd = &cobra.Command{
 
 		file, _ := cmd.Flags().GetString("file")
 		name, _ := cmd.Flags().GetString("name")
-		nodeCount, _ := cmd.Flags().GetInt("nodes")
 		profileName, _ := cmd.Flags().GetString("profile")
 		podCIDR, _ := cmd.Flags().GetString("pod-cidr")
 
@@ -46,16 +45,8 @@ var createClusterCmd = &cobra.Command{
 			if cfg.Spec.Networking.PodCIDR != "" {
 				podCIDR = cfg.Spec.Networking.PodCIDR
 			}
-			total := 0
-			for _, n := range cfg.Spec.Nodes {
-				c := n.Count
-				if c < 1 {
-					c = 1
-				}
-				total += c
-			}
-			if total > 0 {
-				nodeCount = total
+			if len(cfg.Spec.Nodes) > 0 {
+				warnNodesIgnored(file)
 			}
 			for _, a := range cfg.Spec.Addons {
 				addonNames = append(addonNames, a.Name)
@@ -77,19 +68,6 @@ var createClusterCmd = &cobra.Command{
 			if !cmd.Flags().Changed("profile") {
 				profileName = cfg.Spec.Profile
 			}
-			if !cmd.Flags().Changed("nodes") {
-				total := 0
-				for _, n := range cfg.Spec.Nodes {
-					c := n.Count
-					if c < 1 {
-						c = 1
-					}
-					total += c
-				}
-				if total > 0 {
-					nodeCount = total
-				}
-			}
 			for _, a := range cfg.Spec.Addons {
 				addonNames = append(addonNames, a.Name)
 				tmplAddonRefs = append(tmplAddonRefs, a)
@@ -105,9 +83,9 @@ var createClusterCmd = &cobra.Command{
 			return err
 		}
 
-		fmt.Printf("🐷 Creating cluster %q with %d nodes (profile: %s)...\n", name, nodeCount, profileName)
+		fmt.Printf("🐷 Creating cluster %q (profile: %s)...\n", name, profileName)
 
-		if err := mgr.CreateCluster(ctx, name, nodeCount, profileName, podCIDR); err != nil {
+		if err := mgr.CreateCluster(ctx, name, profileName, podCIDR); err != nil {
 			return fmt.Errorf("failed to create cluster: %w", err)
 		}
 
@@ -195,7 +173,8 @@ var createNamespaceCmd = &cobra.Command{
 
 func init() {
 	createClusterCmd.Flags().StringP("name", "n", "", "cluster name")
-	createClusterCmd.Flags().Int("nodes", 3, "number of nodes")
+	createClusterCmd.Flags().Int("nodes", 1, "ignored: pods run directly on the container runtime")
+	_ = createClusterCmd.Flags().MarkDeprecated("nodes", nodesIgnored)
 	createClusterCmd.Flags().String("profile", "standard", "resource profile")
 	createClusterCmd.Flags().String("pod-cidr", "", "pod CIDR range (default: first free range from 10.244.0.0/16)")
 	createClusterCmd.Flags().StringP("file", "f", "", "config file path")

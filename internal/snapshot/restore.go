@@ -46,11 +46,7 @@ func (r *Restorer) Restore(ctx context.Context, snap *Snapshot, targetCluster st
 	rep := &RestoreReport{Cluster: name}
 
 	if _, err := r.Store.GetCluster(ctx, name); err != nil {
-		nodes := len(snap.Nodes)
-		if nodes == 0 {
-			nodes = snap.Cluster.NodeCount
-		}
-		if err := r.Clusters.CreateCluster(ctx, name, nodes, snap.Cluster.Profile, ""); err != nil {
+		if err := r.Clusters.CreateCluster(ctx, name, snap.Cluster.Profile, ""); err != nil {
 			return nil, fmt.Errorf("creating cluster %q: %w", name, err)
 		}
 		rep.CreatedCluster = true
@@ -204,8 +200,8 @@ func (r *Restorer) runningReplicas(ctx context.Context, clusterName string, d *s
 	return n
 }
 
-// internalPodLabels are set by torresmo when it places a pod and must not be
-// copied to a new pod.
+// internalPodLabels were set by Torresmo before v0.9 on pods placed inside
+// nodes; snapshots taken then still carry them, and they must not be copied.
 var internalPodLabels = []string{"torresmo.dev/dind", "torresmo.dev/dind-node", "torresmo.dev/inner-name"}
 
 func (r *Restorer) restorePod(ctx context.Context, p *storage.PodRecord, clusterName string, rep *RestoreReport) {

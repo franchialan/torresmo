@@ -29,9 +29,6 @@ go test -tags=e2e -v ./internal/e2e/
 
 # Build the binary
 go build -o ./bin/torresmo ./cmd/torresmo
-
-# Build the node image (optional, for DinD testing)
-scripts/build-node-image.sh
 ```
 
 ## How to Contribute

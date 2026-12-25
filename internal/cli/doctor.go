@@ -84,17 +84,6 @@ var doctorCmd = &cobra.Command{
 			}
 		}
 
-		// --- Node image check ---
-		if rt, err := getRuntime(); err == nil {
-			fmt.Println("\nNode image:")
-			if ok, _ := rt.ImageExists(context.Background(), "torresmo/node:latest"); ok {
-				fmt.Println("  ✓ torresmo/node:latest is available")
-			} else {
-				fmt.Println("  ⚠ torresmo/node:latest not found: clusters fall back to plain alpine nodes")
-				fmt.Println("    (no pods inside nodes). Build it with scripts/build-node-image.sh")
-			}
-		}
-
 		// --- Agent check (optional: only the AI commands need it) ---
 		fmt.Println("\nAgent (optional, for natural-language commands):")
 		checkAgent()
@@ -116,7 +105,7 @@ var doctorCmd = &cobra.Command{
 					if c.Phase != "Running" {
 						mark = "⚠"
 					}
-					fmt.Printf("  %s %s (%s, %d/%d nodes ready)\n", mark, c.Name, c.Phase, c.ReadyNodes, c.Nodes)
+					fmt.Printf("  %s %s (%s)\n", mark, c.Name, c.Phase)
 				}
 			}
 		}

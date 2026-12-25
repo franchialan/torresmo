@@ -3,9 +3,7 @@ package cluster
 import (
 	"context"
 	"fmt"
-	"os"
 	"regexp"
-	"strconv"
 	"time"
 
 	"github.com/torresmo-dev/torresmo/internal/network"
@@ -13,12 +11,6 @@ import (
 	"github.com/torresmo-dev/torresmo/internal/runtime"
 	"github.com/torresmo-dev/torresmo/internal/storage"
 )
-
-// nodeImage is the preferred base image for cluster nodes (DinD-capable).
-const nodeImage = "torresmo/node:latest"
-
-// fallbackNodeImage is used when the custom image is unavailable.
-const fallbackNodeImage = "alpine:3.19"
 
 var clusterNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -66,13 +58,18 @@ func validateClusterName(name string) error {
 	return nil
 }
 
-// CreateCluster creates a new cluster with the given parameters.
-func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int, profileName, podCIDR string) error {
+// LocalNode is the single node every cluster reports: pods are containers on
+// the host runtime, not inside cluster nodes.
+const LocalNode = "local"
+
+// CreateCluster creates a cluster: its environment network and its record.
+// Pods are created later, as containers on the host runtime; the profile sets
+// their CPU and memory limits.
+func (m *Manager) CreateCluster(ctx context.Context, name, profileName, podCIDR string) error {
 	if err := validateClusterName(name); err != nil {
 		return err
 	}
 
-	// Check for duplicate.
 	if _, err := m.store.GetCluster(ctx, name); err == nil {
 		return fmt.Errorf("cluster %q already exists", name)
 	}
@@ -80,23 +77,14 @@ func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int,
 	if profileName == "" {
 		profileName = profile.Default()
 	}
-	prof, err := profile.Get(profileName)
-	if err != nil {
+	if _, err := profile.Get(profileName); err != nil {
 		return err
 	}
 
-	if nodeCount < 1 {
-		nodeCount = 1
-	}
-
-	now := time.Now().Unix()
 	rtInfo, err := m.runtime.Info(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to query runtime: %w", err)
 	}
-
-	// Resolve the node image, falling back to alpine if the custom image is unavailable.
-	resolvedImage := m.resolveNodeImage(ctx)
 
 	// The network decides the pod CIDR, so it is created before anything is recorded.
 	networkName := network.NetworkName(name)
@@ -105,132 +93,32 @@ func (m *Manager) CreateCluster(ctx context.Context, name string, nodeCount int,
 		return err
 	}
 
-	// From here on, a failure removes whatever was created, so the name can be reused.
-	created := false
-	defer func() {
-		if !created {
-			m.rollbackCluster(name, networkName)
-		}
-	}()
-
-	clusterRecord := &storage.ClusterRecord{
+	now := time.Now().Unix()
+	if err := m.store.SaveCluster(ctx, &storage.ClusterRecord{
 		Name:       name,
 		Runtime:    rtInfo.Name,
 		Profile:    profileName,
-		Phase:      "Creating",
-		NodeCount:  nodeCount,
-		ReadyNodes: 0,
+		Phase:      "Running",
+		NodeCount:  1,
+		ReadyNodes: 1,
 		PodCIDR:    podCIDR,
 		CreatedAt:  now,
 		UpdatedAt:  now,
-	}
-	if err := m.store.SaveCluster(ctx, clusterRecord); err != nil {
+	}); err != nil {
+		m.rollbackCluster(name, networkName)
 		return fmt.Errorf("failed to save cluster: %w", err)
 	}
-
-	baseLabels := map[string]string{
-		"torresmo.dev/managed": "true",
-		"torresmo.dev/cluster": name,
-	}
-
-	// Create and start control-plane node.
-	cpName := name + "-control-plane"
-	cpLabels := copyLabels(baseLabels)
-	cpLabels["torresmo.dev/role"] = "control-plane"
-
-	cpID, err := m.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
-		Name:       cpName,
-		Image:      resolvedImage,
-		Command:    nodeCommand(resolvedImage),
-		Env:        nodeEnv("control-plane", name, cpName),
-		Labels:     cpLabels,
-		Networks:   []string{networkName},
-		Privileged: true,
-		CPULimit:   prof.CPU,
-		MemLimit:   prof.Memory,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to create control-plane container: %w", err)
-	}
-
-	if err := m.runtime.StartContainer(ctx, cpID); err != nil {
-		return fmt.Errorf("failed to start control-plane container: %w", err)
-	}
-
-	cpDetail, err := m.runtime.InspectContainer(ctx, cpID)
-	if err != nil {
-		return fmt.Errorf("failed to inspect control-plane container: %w", err)
-	}
-
-	cpNode := &storage.NodeRecord{
-		Name:        cpName,
-		ClusterName: name,
-		Role:        "control-plane",
-		ContainerID: cpID,
-		Address:     containerIP(cpDetail, networkName),
-		Phase:       "Running",
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	if err := m.store.SaveNode(ctx, cpNode); err != nil {
-		return fmt.Errorf("failed to save control-plane node: %w", err)
-	}
-
-	// Create and start worker nodes.
-	for i := 1; i < nodeCount; i++ {
-		workerName := name + "-worker-" + strconv.Itoa(i)
-		workerLabels := copyLabels(baseLabels)
-		workerLabels["torresmo.dev/role"] = "worker"
-
-		wID, err := m.runtime.CreateContainer(ctx, &runtime.ContainerConfig{
-			Name:       workerName,
-			Image:      resolvedImage,
-			Command:    nodeCommand(resolvedImage),
-			Env:        nodeEnv("worker", name, workerName),
-			Labels:     workerLabels,
-			Networks:   []string{networkName},
-			Privileged: true,
-			CPULimit:   prof.CPU,
-			MemLimit:   prof.Memory,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create worker container %q: %w", workerName, err)
-		}
-
-		if err := m.runtime.StartContainer(ctx, wID); err != nil {
-			return fmt.Errorf("failed to start worker container %q: %w", workerName, err)
-		}
-
-		wDetail, err := m.runtime.InspectContainer(ctx, wID)
-		if err != nil {
-			return fmt.Errorf("failed to inspect worker container %q: %w", workerName, err)
-		}
-
-		wNode := &storage.NodeRecord{
-			Name:        workerName,
-			ClusterName: name,
-			Role:        "worker",
-			ContainerID: wID,
-			Address:     containerIP(wDetail, networkName),
-			Phase:       "Running",
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		}
-		if err := m.store.SaveNode(ctx, wNode); err != nil {
-			return fmt.Errorf("failed to save worker node %q: %w", workerName, err)
-		}
-	}
-
-	// Update cluster status to Running.
-	clusterRecord.Phase = "Running"
-	clusterRecord.ReadyNodes = nodeCount
-	clusterRecord.UpdatedAt = time.Now().Unix()
-	if err := m.store.SaveCluster(ctx, clusterRecord); err != nil {
-		return fmt.Errorf("failed to update cluster status: %w", err)
-	}
-
-	created = true
 	return nil
+}
+
+// IsLegacy reports whether a cluster was created by Torresmo before v0.9,
+// whose pods ran inside Docker-in-Docker nodes: only those have node records.
+func (m *Manager) IsLegacy(ctx context.Context, name string) (bool, error) {
+	nodes, err := m.store.ListNodes(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	return len(nodes) > 0, nil
 }
 
 // createClusterNetwork creates the cluster's environment network and returns
@@ -333,7 +221,8 @@ func (m *Manager) DeleteCluster(ctx context.Context, name string) error {
 		return fmt.Errorf("cluster %q not found: %w", name, err)
 	}
 
-	// Remove all containers belonging to this cluster (pods + nodes).
+	// Remove every container of the cluster: pods, relays and forwarders (and
+	// the nodes of a cluster created before v0.9).
 	containers, err := m.runtime.ListContainers(ctx, map[string]string{
 		"torresmo.dev/managed": "true",
 		"torresmo.dev/cluster": name,
@@ -376,25 +265,19 @@ func (m *Manager) ListClusters(ctx context.Context) ([]ClusterInfo, error) {
 	return infos, nil
 }
 
-// GetNodes returns all nodes for a cluster.
+// GetNodes returns the cluster's single virtual node, LocalNode.
 func (m *Manager) GetNodes(ctx context.Context, clusterName string) ([]NodeInfo, error) {
-	records, err := m.store.ListNodes(ctx, clusterName)
+	rec, err := m.store.GetCluster(ctx, clusterName)
 	if err != nil {
 		return nil, err
 	}
-	infos := make([]NodeInfo, len(records))
-	for i, rec := range records {
-		infos[i] = NodeInfo{
-			Name:        rec.Name,
-			ClusterName: rec.ClusterName,
-			Role:        rec.Role,
-			ContainerID: rec.ContainerID,
-			Address:     rec.Address,
-			Phase:       rec.Phase,
-			CreatedAt:   time.Unix(rec.CreatedAt, 0),
-		}
-	}
-	return infos, nil
+	return []NodeInfo{{
+		Name:        LocalNode,
+		ClusterName: clusterName,
+		Role:        LocalNode,
+		Phase:       rec.Phase,
+		CreatedAt:   time.Unix(rec.CreatedAt, 0),
+	}}, nil
 }
 
 func clusterInfoFromRecord(rec *storage.ClusterRecord) *ClusterInfo {
@@ -407,57 +290,5 @@ func clusterInfoFromRecord(rec *storage.ClusterRecord) *ClusterInfo {
 		ReadyNodes: rec.ReadyNodes,
 		PodCIDR:    rec.PodCIDR,
 		CreatedAt:  time.Unix(rec.CreatedAt, 0),
-	}
-}
-
-func copyLabels(src map[string]string) map[string]string {
-	dst := make(map[string]string, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
-}
-
-// containerIP extracts the IP address from the container detail,
-// preferring the cluster network endpoint over the default IP.
-func containerIP(detail *runtime.ContainerDetail, networkName string) string {
-	if ep, ok := detail.NetworkSettings.Networks[networkName]; ok && ep.IPAddress != "" {
-		return ep.IPAddress
-	}
-	return detail.NetworkSettings.IPAddress
-}
-
-// resolveNodeImage checks if the torresmo/node image exists.
-// If not, falls back to alpine:3.19.
-func (m *Manager) resolveNodeImage(ctx context.Context) string {
-	exists, _ := m.runtime.ImageExists(ctx, nodeImage)
-	if exists {
-		return nodeImage
-	}
-	// Fallback to alpine for development/testing
-	fmt.Fprintf(os.Stderr, "  ⚠ torresmo/node image not found, using %s (run 'scripts/build-node-image.sh' to build)\n", fallbackNodeImage)
-
-	// Ensure the fallback image is available locally.
-	if fbExists, _ := m.runtime.ImageExists(ctx, fallbackNodeImage); !fbExists {
-		_ = m.runtime.PullImage(ctx, fallbackNodeImage)
-	}
-	return fallbackNodeImage
-}
-
-// nodeCommand returns the command for a node container.
-// The custom torresmo/node image has its own entrypoint; alpine needs sleep.
-func nodeCommand(image string) []string {
-	if image == nodeImage {
-		return nil
-	}
-	return []string{"sleep", "infinity"}
-}
-
-// nodeEnv returns the environment variables for a node container.
-func nodeEnv(role, clusterName, nodeName string) []string {
-	return []string{
-		"TORRESMO_ROLE=" + role,
-		"TORRESMO_CLUSTER=" + clusterName,
-		"TORRESMO_NODE=" + nodeName,
 	}
 }

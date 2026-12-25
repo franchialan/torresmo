@@ -32,7 +32,7 @@ var profileListCmd = &cobra.Command{
 		defaultName := profile.Default()
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		_, _ = fmt.Fprintln(w, "NAME\tCPU\tMEMORY\tMAX-PODS\tDESCRIPTION")
+		_, _ = fmt.Fprintln(w, "NAME\tCPU/POD\tMEMORY/POD\tMAX-PODS\tDESCRIPTION")
 		for _, p := range profiles {
 			name := p.Name
 			if name == defaultName {
