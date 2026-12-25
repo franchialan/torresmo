@@ -179,10 +179,14 @@ func dockerObjects(t *testing.T) []string {
 	return all
 }
 
+// sharedCaches are created once and reused by every later run, like pulled
+// images: act's tool cache (e.g. the Go that setup-go installs).
+var sharedCaches = []string{"volume:act-toolcache"}
+
 func diff(now, before []string) []string {
 	var extra []string
 	for _, o := range now {
-		if !slices.Contains(before, o) {
+		if !slices.Contains(before, o) && !slices.Contains(sharedCaches, o) {
 			extra = append(extra, o)
 		}
 	}
