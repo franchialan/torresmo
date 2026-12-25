@@ -24,8 +24,11 @@ go build ./...
 # Run tests
 go test ./...
 
-# Run E2E tests
+# Run E2E tests (mock runtime, fast)
 go test -tags=e2e -v ./internal/e2e/
+
+# Run E2E tests against a real Docker daemon (a few minutes; uses act if installed)
+go test -tags=dockere2e -count=1 -v ./test/e2e/
 
 # Build the binary
 go build -o ./bin/torresmo ./cmd/torresmo
