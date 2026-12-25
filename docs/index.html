@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Torresmo — Development infrastructure in one binary</title>
-<meta name="description" content="Torresmo is a container orchestrator for local development. From git clone to full stack in one command.">
+<title>Torresmo — Local test environments in one binary</title>
+<meta name="description" content="Torresmo gives your app the services it needs for local tests (Postgres, Redis, Kafka, S3, Vault) as plain containers on Docker or Podman: ready, initialized and reachable by name, in one command.">
 <meta name="theme-color" content="#0d1117">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -353,14 +353,14 @@ footer p{margin-top:8px}
   <div>
     <span class="hero-badge">Open Source &middot; MIT License</span>
     <h1><img src="assets/logo.png" width="80" alt="Torresmo" style="vertical-align:middle;margin-right:12px"><span class="gradient">Torresmo</span></h1>
-    <p class="tagline">Development infrastructure in one binary.<br>From <code>git clone</code> to full stack in one command.</p>
+    <p class="tagline">Local test environments in one binary.<br>From <code>git clone</code> to a tested stack in one command.</p>
     <div class="hero-buttons">
       <a href="#install" class="btn btn-primary">Get Started →</a>
       <a href="https://github.com/franchialan/torresmo" class="btn btn-secondary" target="_blank" rel="noopener">GitHub →</a>
     </div>
   </div>
   <div>
-    <div class="terminal" role="img" aria-label="Terminal showing torresmo creating a cluster">
+    <div class="terminal" role="img" aria-label="Terminal showing torresmo up creating, waiting for and initializing an environment">
       <div class="terminal-bar">
         <span class="terminal-dot red"></span>
         <span class="terminal-dot yellow"></span>
@@ -368,14 +368,15 @@ footer p{margin-top:8px}
         <span class="terminal-title">Terminal</span>
       </div>
       <div class="terminal-body" id="hero-terminal">
-        <div class="line" data-delay="300"><span class="t-prompt">$ </span><span class="t-cmd">torresmo create cluster </span><span class="t-flag">-t fullstack --name dev</span></div>
-        <div class="line" data-delay="900"><span class="t-highlight">🐷 Creating cluster "dev" with 3 nodes (profile: standard)...</span></div>
-        <div class="line" data-delay="1600"><span class="t-success">✓</span> Cluster "dev" is ready!</div>
-        <div class="line" data-delay="2100"><span class="t-muted">  </span><span class="t-success">✓</span><span class="t-muted"> redis installed</span></div>
-        <div class="line" data-delay="2400"><span class="t-muted">  </span><span class="t-success">✓</span><span class="t-muted"> postgres installed</span></div>
-        <div class="line" data-delay="2700"><span class="t-muted">  </span><span class="t-success">✓</span><span class="t-muted"> prometheus installed</span></div>
-        <div class="line" data-delay="3000"><span class="t-muted">  </span><span class="t-success">✓</span><span class="t-muted"> grafana installed</span></div>
-        <div class="line" data-delay="3500"><span class="t-prompt">$ </span><span class="t-cmd blink-cursor">▌</span></div>
+        <div class="line" data-delay="300"><span class="t-prompt">$ </span><span class="t-cmd">torresmo up</span></div>
+        <div class="line" data-delay="900"><span class="t-highlight">🐷 Setting up environment "shop"...</span></div>
+        <div class="line" data-delay="1400"><span class="t-success">✓</span> Cluster "shop" is ready!</div>
+        <div class="line" data-delay="1800"><span class="t-muted">  </span><span class="t-success">✓</span><span class="t-muted"> postgres, redis, localstack installed</span></div>
+        <div class="line" data-delay="2300"><span class="t-muted">  </span><span class="t-success">✓</span><span class="t-muted"> postgres is ready</span></div>
+        <div class="line" data-delay="2600"><span class="t-muted">    init 1/1: psql -U shop &lt; ./db/init.sql</span></div>
+        <div class="line" data-delay="2900"><span class="t-muted">    init 1/1: awslocal s3 mb s3://uploads</span></div>
+        <div class="line" data-delay="3300"><span class="t-highlight">🐷 Environment "shop" is ready!</span></div>
+        <div class="line" data-delay="3800"><span class="t-prompt">$ </span><span class="t-cmd blink-cursor">▌</span></div>
       </div>
     </div>
   </div>
@@ -387,22 +388,22 @@ footer p{margin-top:8px}
 <section class="fade-in">
 <div class="container">
   <h2 class="section-title">The Problem</h2>
-  <p class="section-subtitle">Setting up local dev environments shouldn't take hours. Yet developers face a painful choice.</p>
+  <p class="section-subtitle">Integration tests need real dependencies: started, waited for, seeded, reachable, and cleaned up afterwards.</p>
   <div class="problem-grid">
     <div class="card problem-card">
       <span class="icon">🐋</span>
       <h3>Docker Compose</h3>
-      <p>Simple but limited. No orchestration, no service mesh, no pipelines, no dashboards.</p>
+      <p>Simple, but you write every service, and the waiting, seeding and cleanup live in scripts around it.</p>
     </div>
     <div class="card problem-card">
       <span class="icon">☸️</span>
       <h3>KinD + kubectl + Helm</h3>
-      <p>Powerful but complex. 5+ tools, steep learning curve, endless YAML configuration.</p>
+      <p>A real Kubernetes API, at the cost of several tools, charts and a lot of YAML, when you only need your dependencies.</p>
     </div>
     <div class="card problem-card highlighted">
       <span class="icon"><img src="assets/logo.png" width="48" alt="" style="vertical-align:middle"></span>
       <h3>Torresmo</h3>
-      <p>Best of both worlds. The simplicity of Compose with the power of Kubernetes.</p>
+      <p>One file and one command: ready-made services, waited for and initialized, reachable by name from your pods, pipelines and GitHub Actions.</p>
     </div>
   </div>
 </div>
@@ -416,8 +417,8 @@ footer p{margin-top:8px}
   <div class="features-grid">
     <div class="card feature-card">
       <span class="icon">🚀</span>
-      <h3>One-Command Setup</h3>
-      <p>From zero to full stack in 30 seconds. Templates, addons, and clusters — one command.</p>
+      <h3>One-Command Environments</h3>
+      <p><code>torresmo up</code> creates the environment, waits for every service and runs its init steps (SQL, buckets, secrets). Run it again: only what is missing is installed.</p>
     </div>
     <div class="card feature-card">
       <span class="icon">🤖</span>
@@ -432,12 +433,12 @@ footer p{margin-top:8px}
     <div class="card feature-card">
       <span class="icon">🔧</span>
       <h3>Local Pipelines & Workflows</h3>
-      <p>Native HCL pipelines + run GitHub Actions workflows locally via act. Dependency graphs and parallel execution.</p>
+      <p>Native HCL pipelines and GitHub Actions run locally with act, both against the environment's services by name.</p>
     </div>
     <div class="card feature-card">
       <span class="icon">🔄</span>
-      <h3>Brownfield K8s Support</h3>
-      <p>Existing Kubernetes manifests for Pods, Deployments, Services and Namespaces work without modification (<code>apps/v1</code> and <code>v1</code>).</p>
+      <h3>Kubernetes Manifests</h3>
+      <p>Your Pods, Deployments, Services and Namespaces work as they are, with locally built images and no registry. There is no Kubernetes API server.</p>
     </div>
     <div class="card feature-card">
       <span class="icon">📸</span>
@@ -644,7 +645,7 @@ footer p{margin-top:8px}
   <div class="templates-grid">
     <div class="card template-card">
       <h4>minimal</h4>
-      <p>Single-node, no addons</p>
+      <p>No addons</p>
       <div class="badge-row"><span class="badge none">—</span></div>
     </div>
     <div class="card template-card">
@@ -704,22 +705,23 @@ footer p{margin-top:8px}
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>Feature</th><th>Docker Compose</th><th>KinD + kubectl</th><th>Torresmo</th></tr>
+        <tr><th>Feature</th><th>Docker Compose</th><th>kind + kubectl</th><th>Torresmo</th></tr>
       </thead>
       <tbody>
-        <tr><td>One-command setup</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>torresmo up</code></td></tr>
-        <tr><td>Multi-node clusters</td><td class="cross">✗</td><td class="check">✓</td><td class="check">✓</td></tr>
+        <tr><td>One-command environment</td><td class="check">✓</td><td class="cross">✗</td><td class="check">✓ <code>torresmo up</code></td></tr>
+        <tr><td>Waits for services, runs init steps</td><td class="warn">⚠ Healthchecks, scripts</td><td class="warn">⚠ Probes, Jobs</td><td class="check">✓ <code>init:</code></td></tr>
         <tr><td>Built-in addons</td><td class="cross">✗ Manual</td><td class="warn">⚠ Helm</td><td class="check">✓ <code>addon install</code></td></tr>
         <tr><td>Local CI/CD pipelines</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>pipeline run</code></td></tr>
-        <tr><td>Run GitHub Actions locally</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>workflow run</code></td></tr>
+        <tr><td>GitHub Actions locally, against the environment</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>workflow run --cluster</code></td></tr>
         <tr><td>AI-powered CLI</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ Natural language</td></tr>
         <tr><td>Dashboard</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ TUI &amp; Web</td></tr>
         <tr><td>Snapshots</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>snapshot create</code></td></tr>
         <tr><td>Pre-built templates</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ 10 templates</td></tr>
         <tr><td>Hot-reload dev mode</td><td class="cross">✗</td><td class="cross">✗</td><td class="check">✓ <code>dev start</code></td></tr>
         <tr><td>Compose migration</td><td>N/A</td><td class="cross">✗</td><td class="check">✓ <code>compose import</code></td></tr>
-        <tr><td>K8s YAML compatibility</td><td class="cross">✗</td><td class="check">✓ Native</td><td class="check">✓ <code>torresmo apply -f</code></td></tr>
-        <tr><td>Tools required</td><td>1 (Docker)</td><td>5+</td><td><strong>1</strong> (torresmo)</td></tr>
+        <tr><td>Kubernetes manifests (Pod, Deployment, Service)</td><td class="cross">✗</td><td class="check">✓ Native</td><td class="check">✓ <code>torresmo apply -f</code></td></tr>
+        <tr><td>Kubernetes API (kubectl, client libraries)</td><td class="cross">✗</td><td class="check">✓</td><td class="cross">✗</td></tr>
+        <tr><td>Tools required</td><td>1 (Docker)</td><td>3+</td><td><strong>1</strong> (torresmo)</td></tr>
         <tr><td>Learning curve</td><td>Low</td><td>High</td><td><strong>Low</strong></td></tr>
       </tbody>
     </table>
@@ -793,7 +795,7 @@ footer p{margin-top:8px}
     <!-- Cluster Tab -->
     <div class="dash-view active" id="dash-cluster">
       <div class="dash-stats">
-        <div class="dash-stat"><div class="dash-stat-num">3</div><div class="dash-stat-label">🖥️ Nodes</div></div>
+        <div class="dash-stat"><div class="dash-stat-num">1</div><div class="dash-stat-label">🖥️ Nodes</div></div>
         <div class="dash-stat"><div class="dash-stat-num">6</div><div class="dash-stat-label">📦 Pods</div></div>
         <div class="dash-stat"><div class="dash-stat-num">6</div><div class="dash-stat-label">🔌 Services</div></div>
         <div class="dash-stat"><div class="dash-stat-num">6</div><div class="dash-stat-label">🧩 Addons</div></div>
@@ -802,19 +804,17 @@ footer p{margin-top:8px}
       <table class="dash-table">
         <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Address</th></tr></thead>
         <tbody>
-          <tr><td style="font-family:monospace">dev-control-plane</td><td><span class="dash-role">control-plane</span></td><td class="status-running">● Running</td><td style="color:#8b949e">10.244.0.2</td></tr>
-          <tr><td style="font-family:monospace">dev-worker-1</td><td><span class="dash-role worker">worker</span></td><td class="status-running">● Running</td><td style="color:#8b949e">10.244.0.3</td></tr>
-          <tr><td style="font-family:monospace">dev-worker-2</td><td><span class="dash-role worker">worker</span></td><td class="status-running">● Running</td><td style="color:#8b949e">10.244.0.4</td></tr>
+          <tr><td style="font-family:monospace">local</td><td><span class="dash-role">local</span></td><td class="status-running">● Running</td><td style="color:#8b949e">—</td></tr>
         </tbody>
       </table>
       <div class="dash-section-title">Pods</div>
       <table class="dash-table">
         <thead><tr><th>Namespace</th><th>Name</th><th>Image</th><th>Status</th><th>Node</th></tr></thead>
         <tbody>
-          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">redis-0</td><td style="color:#8b949e;font-size:.75rem">redis:7.2-alpine</td><td class="status-running">● Running</td><td style="color:#8b949e">dev-worker-1</td></tr>
-          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">postgres-0</td><td style="color:#8b949e;font-size:.75rem">postgres:16-alpine</td><td class="status-running">● Running</td><td style="color:#8b949e">dev-worker-2</td></tr>
-          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">prometheus-0</td><td style="color:#8b949e;font-size:.75rem">prom/prometheus:v2.51.0</td><td class="status-running">● Running</td><td style="color:#8b949e">dev-worker-1</td></tr>
-          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">grafana-0</td><td style="color:#8b949e;font-size:.75rem">grafana/grafana:10.4.0</td><td class="status-running">● Running</td><td style="color:#8b949e">dev-worker-2</td></tr>
+          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">redis-0</td><td style="color:#8b949e;font-size:.75rem">redis:7.2-alpine</td><td class="status-running">● Running</td><td style="color:#8b949e">local</td></tr>
+          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">postgres-0</td><td style="color:#8b949e;font-size:.75rem">postgres:16-alpine</td><td class="status-running">● Running</td><td style="color:#8b949e">local</td></tr>
+          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">prometheus-0</td><td style="color:#8b949e;font-size:.75rem">prom/prometheus:v2.51.0</td><td class="status-running">● Running</td><td style="color:#8b949e">local</td></tr>
+          <tr><td style="color:#8b949e">default</td><td style="font-family:monospace">grafana-0</td><td style="color:#8b949e;font-size:.75rem">grafana/grafana:10.4.0</td><td class="status-running">● Running</td><td style="color:#8b949e">local</td></tr>
         </tbody>
       </table>
     </div>
@@ -876,9 +876,9 @@ footer p{margin-top:8px}
     <!-- Events Tab -->
     <div class="dash-view" id="dash-events">
       <div class="dash-section-title">Recent Events</div>
-      <div class="dash-event"><span class="dash-event-time">14:32:05</span><span class="dash-event-normal">Normal</span>&nbsp; Pod redis-0 &nbsp; <strong>Started</strong> &nbsp; Pod started</div>
-      <div class="dash-event"><span class="dash-event-time">14:32:03</span><span class="dash-event-normal">Normal</span>&nbsp; Pod redis-0 &nbsp; <strong>Scheduled</strong> &nbsp; Pod scheduled on node dev-worker-1</div>
-      <div class="dash-event"><span class="dash-event-time">14:32:01</span><span class="dash-event-normal">Normal</span>&nbsp; Service redis &nbsp; <strong>Applied</strong> &nbsp; Service "redis" applied, endpoint 10.244.0.3</div>
+      <div class="dash-event"><span class="dash-event-time">14:32:05</span><span class="dash-event-normal">Normal</span>&nbsp; Pod redis-0 &nbsp; <strong>Started</strong> &nbsp; Pod started with IP 10.244.0.5</div>
+      <div class="dash-event"><span class="dash-event-time">14:32:03</span><span class="dash-event-normal">Normal</span>&nbsp; Deployment web-app &nbsp; <strong>Updated</strong> &nbsp; Deployment "web-app" updated: its pod template changed, 2 pods replaced with 2</div>
+      <div class="dash-event"><span class="dash-event-time">14:32:01</span><span class="dash-event-normal">Normal</span>&nbsp; Service redis &nbsp; <strong>Applied</strong> &nbsp; Service "redis" applied, endpoint 10.244.0.5</div>
       <div class="dash-event"><span class="dash-event-time">14:31:58</span><span class="dash-event-warning">Warning</span>&nbsp; Pod test-fail &nbsp; <strong>Failed</strong> &nbsp; command "exit 1" exited with code 1</div>
       <div class="dash-event"><span class="dash-event-time">14:31:55</span><span class="dash-event-normal">Normal</span>&nbsp; Namespace staging &nbsp; <strong>Created</strong> &nbsp; Namespace "staging" created</div>
       <div class="dash-event"><span class="dash-event-time">14:31:50</span><span class="dash-event-normal">Normal</span>&nbsp; Pod postgres-0 &nbsp; <strong>Started</strong> &nbsp; Pod started</div>
@@ -907,7 +907,7 @@ footer p{margin-top:8px}
       <div style="padding:10px 18px;border-bottom:1px solid #30363d;display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:.75rem">
         <span style="color:#8b949e">Namespace</span><span style="font-family:monospace;color:#e6edf3">default</span>
         <span style="color:#8b949e">Image</span><span style="font-family:monospace;color:#e6edf3;font-size:.6875rem">redis:7.2-alpine</span>
-        <span style="color:#8b949e">Node</span><span style="font-family:monospace;color:#e6edf3">dev-worker-1</span>
+        <span style="color:#8b949e">Node</span><span style="font-family:monospace;color:#e6edf3">local</span>
         <span style="color:#8b949e">Pod IP</span><span style="font-family:monospace;color:#e6edf3">10.244.0.5</span>
       </div>
       <div style="display:flex;border-bottom:1px solid #30363d">
@@ -943,7 +943,7 @@ footer p{margin-top:8px}
       <div style="padding:10px 18px;border-bottom:1px solid #30363d;display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:.75rem">
         <span style="color:#8b949e">Namespace</span><span style="font-family:monospace;color:#e6edf3">default</span>
         <span style="color:#8b949e">Image</span><span style="font-family:monospace;color:#e6edf3;font-size:.6875rem">redis:7.2-alpine</span>
-        <span style="color:#8b949e">Node</span><span style="font-family:monospace;color:#e6edf3">dev-worker-1</span>
+        <span style="color:#8b949e">Node</span><span style="font-family:monospace;color:#e6edf3">local</span>
         <span style="color:#8b949e">Pod IP</span><span style="font-family:monospace;color:#e6edf3">10.244.0.5</span>
       </div>
       <div style="display:flex;border-bottom:1px solid #30363d">
@@ -976,6 +976,7 @@ footer p{margin-top:8px}
   <div class="footer-links">
     <a href="https://github.com/franchialan/torresmo" target="_blank" rel="noopener">GitHub</a>
     <a href="https://github.com/franchialan/torresmo/blob/main/docs/getting-started.md" target="_blank" rel="noopener">Documentation</a>
+    <a href="https://github.com/franchialan/torresmo/blob/main/docs/environments.md" target="_blank" rel="noopener">Environments</a>
     <a href="https://github.com/franchialan/torresmo/blob/main/docs/cli-reference.md" target="_blank" rel="noopener">CLI Reference</a>
     <a href="https://github.com/franchialan/torresmo/blob/main/docs/dashboard.md" target="_blank" rel="noopener">Dashboard</a>
     <a href="https://github.com/franchialan/torresmo/blob/main/docs/addons.md" target="_blank" rel="noopener">Addons</a>

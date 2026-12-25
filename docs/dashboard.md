@@ -30,7 +30,7 @@ torresmo dashboard [--cluster <name>] [--refresh <seconds>]
 ```
 
 Features:
-- Cluster overview with node, pod, service, and addon counts
+- Cluster overview with pod, service, and addon counts
 - Color-coded status indicators
 - Auto-refresh at a configurable interval (default: 5 seconds)
 - Works over SSH and in remote terminals
@@ -40,25 +40,23 @@ Example output:
 ```
 🐷 Torresmo Dashboard — cluster: dev          (refreshed: 14:32:05)
 
-Nodes (3)
-  NAME               ROLE           STATUS   ADDRESS
-  dev-control-plane  control-plane  Running  10.244.0.2
-  dev-worker-1       worker         Running  10.244.0.3
-  dev-worker-2       worker         Running  10.244.0.4
+Nodes (1)
+  NAME   ROLE   STATUS   ADDRESS
+  local  local  Running
 
 Pods (4)
-  NAMESPACE  NAME          IMAGE                   STATUS   NODE
-  default    redis-0       redis:7.2-alpine        Running  dev-worker-1
-  default    postgres-0    postgres:16-alpine      Running  dev-worker-2
-  default    prometheus-0  prom/prometheus:v2.51.0  Running  dev-worker-1
-  default    grafana-0     grafana/grafana:10.4.0  Running  dev-worker-2
+  NAMESPACE  NAME          IMAGE                    STATUS   NODE
+  default    redis-0       redis:7.2-alpine         Running  local
+  default    postgres-0    postgres:16-alpine       Running  local
+  default    prometheus-0  prom/prometheus:v2.51.0  Running  local
+  default    grafana-0     grafana/grafana:10.4.0   Running  local
 
 Services (4)
   NAMESPACE  NAME        TYPE       CLUSTER-IP    PORT(S)
-  default    redis       ClusterIP  10.244.0.3    6379
-  default    postgres    ClusterIP  10.244.0.4    5432
-  default    prometheus  ClusterIP  10.244.0.3    9090
-  default    grafana     ClusterIP  10.244.0.4    3000
+  default    redis       ClusterIP  10.244.0.2    6379
+  default    postgres    ClusterIP  10.244.0.3    5432
+  default    prometheus  ClusterIP  10.244.0.4    9090
+  default    grafana     ClusterIP  10.244.0.5    3000
 ```
 
 ---
@@ -97,21 +95,14 @@ Pass `--host 0.0.0.0` only if you really need to reach the dashboard from anothe
 
 The top of the dashboard shows stat cards with key metrics at a glance:
 
-- **Nodes** — Total number of cluster nodes
+- **Nodes** — Always 1 (`local`): pods run directly on the container runtime
 - **Pods** — Total running pods across all namespaces
 - **Services** — Total services
 - **Addons** — Installed addons
 
 ### Nodes Table
 
-Displays all cluster nodes with:
-
-| Column | Description |
-|--------|-------------|
-| Name | Node hostname |
-| Role | `control-plane` or `worker` |
-| Status | Current status with color indicator |
-| Address | Node IP address |
+Shows the cluster's single virtual node, `local`, with the cluster's status. Since v0.9 pods are containers on your Docker or Podman, not inside cluster nodes; the table is kept for continuity.
 
 ### Pods Table
 
@@ -123,7 +114,7 @@ Lists all pods across namespaces. **Click any pod to open the Pod Detail Panel**
 | Name | Pod name (clickable in web mode) |
 | Image | Container image |
 | Status | `Running`, `Pending`, `Succeeded` or `Failed`, read from the container (see [`get pods`](cli-reference.md#torresmo-get-pods)) |
-| Node | Node where the pod is scheduled |
+| Node | Always `local` |
 
 ### Services Table
 
@@ -133,8 +124,8 @@ Lists all services in the cluster.
 |--------|-------------|
 | Namespace | Service namespace |
 | Name | Service name |
-| Type | ClusterIP, NodePort, etc. |
-| Cluster IP | Address the service resolves to (the node serving its pod); empty when no pod backs the service |
+| Type | ClusterIP, NodePort, etc. (all behave like ClusterIP) |
+| Cluster IP | Address behind the service's name: its backing pod, or the relay of a service that remaps a port; empty when no pod backs the service. Clients use the name, see [service names](environments.md#service-names) |
 | Ports | Exposed ports |
 
 ### Addons Table
@@ -182,7 +173,6 @@ Displays detailed metadata about the pod:
 
 - **Namespace** and **Name**
 - **Container image**
-- **Node** where the pod is running
 - **Pod IP** address
 - **Labels** as key-value pairs
 - **Exposed ports**
@@ -250,7 +240,7 @@ The web dashboard is backed by a REST API. All endpoints return JSON unless note
 GET /api/overview
 ```
 
-Returns cluster summary stats (node count, pod count, service count, addon count).
+Returns cluster summary stats (node count, always 1; pod count, service count, addon count).
 
 ### Cluster
 
@@ -266,7 +256,7 @@ Returns cluster metadata (name, status, creation time, profile).
 GET /api/nodes
 ```
 
-Returns a list of all nodes with role, status, and address.
+Returns the cluster's single virtual node, `local` (kept for compatibility).
 
 ### Pods
 

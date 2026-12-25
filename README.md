@@ -1,113 +1,96 @@
 # <img src="docs/assets/logo.png" width="64" alt="Torresmo Logo"> Torresmo
 
-**Development infrastructure in one binary.**
+**Local test environments in one binary.**
 
-Torresmo is a container orchestrator built for local development. It runs on top of Docker or Podman and gives you production-like clusters, one-command addon installs, local CI/CD pipelines, and an AI-powered CLI — all without leaving your terminal.
+Torresmo gives your app the services it needs for local tests (Postgres, Redis, Kafka, S3, Vault and more) as plain containers on Docker or Podman. It names, waits for and initializes them, runs your pipelines and GitHub Actions against them, and removes everything when you are done.
 
-> *From `git clone` to full stack in one command.*
+> *From `git clone` to a tested stack in one command.*
 
 ---
 
 ## Why Torresmo?
 
-Setting up a local development environment shouldn't take hours. Yet developers today face a painful choice:
-
-- **Docker Compose** — simple but limited. No orchestration, no service mesh, no pipelines, no dashboards.
-- **KinD + kubectl + Helm** — powerful but complex. 5+ tools, steep learning curve, endless YAML.
-- **Minikube** — heavy, slow to boot, still requires kubectl/Helm knowledge.
-
-**Torresmo bridges the gap**: the simplicity of Docker Compose with the power of Kubernetes, purpose-built for developers.
-
-### The Developer's Problem
+Running integration tests locally means bringing up real dependencies, waiting for them, seeding them, pointing your app at them, and cleaning up. Today that is usually a Docker Compose file plus a pile of scripts:
 
 ```bash
-# Today: Docker Compose (limited)
-docker-compose up -d                     # no orchestration, no scheduling
-docker exec -it redis redis-cli          # manual container management
-# No pipelines, no agent mode, no snapshots, no templates
-
-# Today: KinD + kubectl + Helm (complex)
-kind create cluster                      # step 1 of many
-kubectl apply -f namespace.yaml          # step 2
-helm repo add bitnami https://charts...  # step 3
-helm install redis bitnami/redis         # step 4
-kubectl port-forward svc/redis 6379      # step 5
-# 5+ tools, 10+ commands, 10+ minutes
+docker compose up -d
+until pg_isready -h localhost; do sleep 1; done          # wait, per service
+docker compose exec -T postgres psql -U app < init.sql  # seed, per service
+docker compose exec localstack awslocal s3 mb s3://uploads
+go test ./...
+docker compose down -v                                  # and hope nothing is left
 ```
 
-### With Torresmo
+With Torresmo, the environment is one file:
+
+```yaml
+# torresmo-env.yaml
+apiVersion: torresmo.io/v1
+kind: Environment
+metadata: {name: shop}
+spec:
+  addons:
+    - name: postgres
+      args: ["-c", "max_connections=300"]
+      init:
+        - run: psql -U torresmo -d torresmo -v ON_ERROR_STOP=1
+          stdin: ./db/init.sql
+    - name: localstack
+      init:
+        - run: awslocal s3 mb s3://uploads
+    - name: redis
+```
 
 ```bash
-torresmo create cluster -t go-api --name dev
-# ✓ Cluster "dev" created with 3 nodes
-# ✓ Redis installed
-# ✓ Postgres installed
-# ✓ Prometheus installed
-# Done. 30 seconds. One command.
+torresmo up                      # create, wait until ready, initialize; safe to re-run
+torresmo proxy --auto --env      # POSTGRES_HOST=127.0.0.1, POSTGRES_PORT=5432, ...
+go test ./...
+torresmo delete cluster shop     # containers, networks and volumes: all gone
 ```
+
+Inside the environment, services are reachable by name (`postgres.default:5432`), from your pods, pipeline steps and GitHub Actions jobs alike. See [Environments](docs/environments.md) for the details.
 
 ---
 
 ## Feature Comparison
 
-| Feature | Docker Compose | KinD + kubectl | **Torresmo** |
+| Feature | Docker Compose | kind + kubectl + Helm | **Torresmo** |
 |---|:---:|:---:|:---:|
-| One-command setup | ❌ | ❌ | ✅ `torresmo up` |
-| Multi-node clusters | ❌ | ✅ | ✅ |
-| Built-in addons (Redis, Postgres, etc.) | ❌ Manual | ⚠️ Helm | ✅ `addon install redis` |
-| Local CI/CD pipelines | ❌ | ❌ | ✅ `pipeline run` |
-| AI-powered CLI | ❌ | ❌ | ✅ `torresmo "install redis"` |
-| TUI Dashboard | ❌ | ❌ (k9s external) | ✅ `dashboard` |
+| One-command environment | ✅ | ❌ | ✅ `torresmo up` |
+| Waits until services are ready | ⚠️ per-service healthchecks | ⚠️ readiness probes | ✅ built in |
+| Init steps (SQL, buckets, secrets) | ⚠️ scripts / init containers | ⚠️ Jobs, hooks | ✅ `init:` in the file |
+| Ready-made services (Postgres, Redis, Kafka, LocalStack…) | ❌ write them yourself | ⚠️ Helm charts | ✅ 13 built-in addons |
+| Service names across namespaces | ⚠️ one network per project | ✅ | ✅ `redis.cache` |
+| Kubernetes manifests (Deployment, Service, Pod) | ❌ | ✅ | ✅ `torresmo apply -f` |
+| Kubernetes API (`kubectl`, client libraries) | ❌ | ✅ | ❌ |
+| Local CI pipelines against the environment | ❌ | ❌ | ✅ `pipeline run` |
+| GitHub Actions locally against the environment | ❌ | ❌ | ✅ `workflow run --cluster` |
 | Environment snapshots | ❌ | ❌ | ✅ `snapshot create` |
-| Pre-built templates | ❌ | ❌ | ✅ 10 templates |
-| Hot-reload dev mode | ❌ Volume hacks | ❌ (Tilt/Skaffold) | ✅ `dev start` |
-| Mock servers | ❌ | ❌ | ✅ `mock create` |
-| Benchmarking | ❌ | ❌ | ✅ `benchmark redis` |
-| Docker Compose migration | N/A | ❌ | ✅ `compose import` |
-| K8s YAML compatibility | ❌ N/A | ✅ Native | ✅ `torresmo apply -f` |
-| Team environment sharing | Commit compose file | Commit manifests | ✅ `share export` → `torresmo up` |
-| Community plugins | ❌ | Helm charts | ✅ YAML addon manifests |
-| Tools required | 1 (Docker) | 5+ | **1** (torresmo) |
-| Learning curve | Low | High | **Low** |
+| Dashboard | ❌ | ⚠️ k9s, separate | ✅ `dashboard` |
+| Mock servers, benchmarks | ❌ | ❌ | ✅ `mock`, `benchmark` |
+| Tools to install | 1 | 3+ | **1** |
+
+If your app needs the Kubernetes API itself (it watches ConfigMaps, uses an operator…), use kind or k3d for that part.
 
 ---
 
 ## Key Features
 
-### 🚀 Zero-to-Stack in One Command
+### 🚀 One File, One Command
 
-Create a full development stack with a single command using pre-built templates:
+Describe the environment in `torresmo-env.yaml` ([format](docs/environments.md)), or start from a template:
 
 ```bash
 torresmo create cluster -t go-api --name dev
-# → 3 nodes + Redis + Postgres + Prometheus in 30 seconds
+# → Redis + Postgres + Prometheus
 
-torresmo create cluster -t microservices --name dev
-# → 3 nodes + Istio + Jaeger + Prometheus + Grafana
+torresmo create cluster -t aws-dev --name dev
+# → LocalStack + Vault + Postgres + Redis
 ```
 
-Or define your own stack in a `torresmo.yaml`:
+`torresmo up` creates the environment, or reuses it: run it again and only what is missing is installed. Each addon's service is waited for before its `init` steps run inside it, with the tools of its image (`psql`, `awslocal`, `vault`…).
 
-```yaml
-apiVersion: torresmo.io/v1
-kind: Cluster
-metadata:
-  name: dev
-spec:
-  nodes:
-    - role: control-plane
-    - role: worker
-      count: 2
-  profile: standard
-  addons:
-    - name: redis
-      namespace: cache
-    - name: postgres
-    - name: prometheus
-    - name: grafana
-```
-
-### 🤖 AI-Powered CLI (Unique in the Market)
+### 🤖 Natural-Language CLI
 
 Talk to your cluster in plain English, powered by [Ollama](https://ollama.ai) running locally:
 
@@ -124,8 +107,6 @@ torresmo chat
 ✓ Addon "redis" installed in namespace "test"
 ✓ Addon "postgres" installed in namespace "test"
 ```
-
-No other container orchestrator offers natural language CLI interaction.
 
 ### 📦 13 Built-in Addons
 
@@ -188,7 +169,7 @@ torresmo pipeline run --verbose
 # Pipeline completed: 2 passed, 0 failed (8.3s total)
 ```
 
-Test locally with the **exact same containers** that run in your CI. No more "works on my machine".
+Targets with `addons` or `needs_cluster` run on the environment's network and reach its services by name. Test locally with the **same containers** that run in your CI.
 
 ### 📸 Environment Snapshots
 
@@ -219,9 +200,9 @@ torresmo up
 # → "Works on my machine" becomes "works on everyone's machine"
 ```
 
-### 🔄 Brownfield Support
+### 🔄 Kubernetes Manifests
 
-Already have Kubernetes manifests? They work as-is:
+Already have Kubernetes manifests? Pods, Deployments, Services and Namespaces work as they are, and applying them again is safe:
 
 ```bash
 # Standard K8s YAML — works without modification
@@ -237,7 +218,7 @@ Supported kinds:
 
 Manifests using these kinds work without changes. Other kinds (for example Job, StatefulSet or ConfigMap) are rejected with `unsupported kind`.
 
-> **Note:** Complex K8s features like RBAC, CRDs, and Operators are not supported.
+> **Note:** there is no Kubernetes API server: `kubectl`, ConfigMaps, Secrets, RBAC, CRDs and operators are not available. See [Limits](docs/environments.md#limits).
 
 ### 🐳 Docker Compose Migration
 
@@ -256,25 +237,19 @@ Torresmo automatically detects known services (Redis, Postgres, etc.) and sugges
 
 ### 📊 Built-in Dashboard
 
-Monitor your cluster in real-time without external tools:
+Pods, services, events and logs of an environment, in the terminal or the browser (`--web`):
 
 ```bash
 torresmo dashboard
 
 🐷 Torresmo Dashboard — cluster: dev          (refreshed: 14:32:05)
 
-Nodes (3)
-  NAME               ROLE           STATUS   ADDRESS
-  dev-control-plane  control-plane  Running  10.244.0.2
-  dev-worker-1       worker         Running  10.244.0.3
-  dev-worker-2       worker         Running  10.244.0.4
-
 Pods (4)
-  NAMESPACE  NAME          IMAGE                   STATUS   NODE
-  default    redis-0       redis:7.2-alpine        Running  dev-worker-1
-  default    postgres-0    postgres:16-alpine      Running  dev-worker-2
-  default    prometheus-0  prom/prometheus:v2.51.0  Running  dev-worker-1
-  default    grafana-0     grafana/grafana:10.4.0  Running  dev-worker-2
+  NAMESPACE  NAME          IMAGE                    STATUS   NODE
+  default    redis-0       redis:7.2-alpine         Running  local
+  default    postgres-0    postgres:16-alpine       Running  local
+  default    prometheus-0  prom/prometheus:v2.51.0  Running  local
+  default    grafana-0     grafana/grafana:10.4.0   Running  local
 ```
 
 ---
@@ -286,10 +261,10 @@ Pods (4)
 | Hot-reload dev mode | `torresmo dev start --pod my-api --sync ./src:/app/src` |
 | Mock external APIs | `torresmo mock create -f stripe-api.yaml` |
 | Benchmark services | `torresmo benchmark redis --duration 10s` |
-| Port forwarding | `torresmo proxy redis-0 6379:6379` |
+| Port forwarding | `torresmo proxy --auto` (all services) or `torresmo proxy redis-0 6379:6379` |
 | Expose to internet | `torresmo tunnel my-api --port 8080 --provider cloudflared` |
 | System diagnostics | `torresmo doctor` |
-| Run GitHub Actions locally | `torresmo workflow run --file ci.yml --job test` |
+| Run GitHub Actions locally, against an environment | `torresmo workflow run ci.yml --cluster dev` |
 | Resource cleanup | `torresmo cleanup --all` |
 | Community addons | `torresmo addon install --from-manifest custom-addon.yaml` |
 
@@ -331,7 +306,7 @@ go install ./cmd/torresmo
 # 1. Check your system
 torresmo doctor
 
-# 2. Create a cluster with a template
+# 2. Create an environment (or `torresmo up` with a torresmo-env.yaml)
 torresmo create cluster -t go-api --name dev
 
 # 3. Check what's running
@@ -342,7 +317,7 @@ torresmo dashboard
 torresmo exec redis-0 -- redis-cli ping
 torresmo exec postgres-0 -- psql -U torresmo -c "SELECT version();"
 
-# 5. Deploy your app
+# 5. Deploy your app (a locally built image works: no registry needed)
 torresmo apply -f deployment.yaml
 
 # 6. Run pipelines
@@ -356,7 +331,7 @@ torresmo delete cluster dev
 
 | Template | Description | Addons |
 |---|---|---|
-| `minimal` | Single-node, no addons | — |
+| `minimal` | No addons | — |
 | `go-api` | Go API backend | Redis, Postgres, Prometheus |
 | `node-fullstack` | Node.js + React | Redis, Postgres |
 | `java-spring` | Spring Boot microservices | Postgres, Prometheus, Grafana |
@@ -369,11 +344,12 @@ torresmo delete cluster dev
 
 ## Examples
 
-- [tasks-api](examples/tasks-api): a Go API with Postgres, Redis, S3 (LocalStack) and Vault, and a script that checks the prerequisites, starts the environment, runs the API and its integration tests, and cleans up (`./torresmo.sh all`).
+- [tasks-api](examples/tasks-api): a Go API with Postgres, Redis, S3 (LocalStack) and Vault. A script checks the prerequisites, starts the environment, runs the API and its integration tests, and cleans up (`./torresmo.sh all`); it also deploys the API inside the environment, and runs its CI with a Torresmo pipeline and with GitHub Actions (`act`).
 
 ## Documentation
 
 - [Getting Started](docs/getting-started.md)
+- [Environments](docs/environments.md): `torresmo-env.yaml`, init steps, service names, how it runs
 - [CLI Reference](docs/cli-reference.md)
 - [Dashboard](docs/dashboard.md)
 - [Torresmofile Guide](docs/torresmofile.md)

@@ -2,9 +2,9 @@
 
 Addons are pre-configured, production-grade services that you can install into any torresmo cluster with a single command. Instead of writing Dockerfiles, Helm charts, or Kubernetes manifests, you run `torresmo addon install <name>` and get a fully configured service — ready for your application to connect to.
 
-Each addon creates a **Pod** and a **ClusterIP Service** inside your cluster. Pods in the cluster reach the service by name: `<addon>.<namespace>` (for example `redis.default:6379`) from any namespace, or just `<addon>` from the same namespace. The names follow the pod when it is recreated or rescheduled. To connect from your machine, use [`torresmo proxy`](cli-reference.md#torresmo-proxy).
+Each addon creates a **Pod** (a container on your Docker or Podman) and a **Service** inside your cluster. Pods reach the service by name: `<addon>.<namespace>` (for example `redis.default:6379`) from any namespace, or just `<addon>` from the same namespace. The names are served by the container runtime's DNS, so they work in any image, distroless included, and they follow the pod when it is recreated. To connect from your machine, use [`torresmo proxy`](cli-reference.md#torresmo-proxy). See [service names](environments.md#service-names).
 
-> **How service names work:** torresmo keeps a managed section in each pod's `/etc/hosts`, updated whenever pods or services change. Two consequences: names resolve only inside images that have a shell (`sh`), so distroless/scratch images won't see them; and clients must connect to the service's `targetPort`, because port remapping (`port` ≠ `targetPort`) is not supported. torresmo emits a `PortRemapUnsupported` warning event when a service uses it. All built-in addons use the same value for both.
+In `torresmo-env.yaml`, an addon can also have **init steps** (commands run inside it once it is ready, e.g. to create a bucket or load a SQL file) and, for Postgres and Redis, **server arguments**. `torresmo up` waits for every addon before running them. See [Environments](environments.md#init-steps).
 
 Torresmo ships with **13 built-in addons** covering databases, caching, messaging, monitoring, tracing, cloud emulation, secrets management, and infrastructure. You can also create and install **community addons** using a simple YAML manifest format.
 
@@ -68,6 +68,13 @@ torresmo exec redis-0 -- redis-cli ping
 # → PONG
 ```
 
+**Server arguments in `torresmo-env.yaml`** (added after the `maxmemory` options):
+
+```yaml
+- name: redis
+  args: ["--appendonly", "yes"]
+```
+
 **Connection string for your app:**
 
 ```
@@ -120,6 +127,17 @@ torresmo addon install postgres --version 15 \
 
 ```bash
 torresmo exec postgres-0 -- psql -U torresmo -c "SELECT version();"
+```
+
+**Server arguments and init in `torresmo-env.yaml`:**
+
+```yaml
+- name: postgres
+  config: {user: dev, password: secret123, database: myapp}
+  args: ["-c", "max_connections=300"]      # passed to the postgres server
+  init:
+    - run: psql -U dev -d myapp -v ON_ERROR_STOP=1
+      stdin: ./db/schema.sql               # a SQL file of your project
 ```
 
 **Connection string for your app:**
@@ -806,7 +824,7 @@ torresmo addon info redis
 
 ## Addons in Cluster Config
 
-Instead of installing addons one by one, declare them in a `torresmo.yaml` file and they'll be installed automatically when the cluster is created:
+Instead of installing addons one by one, declare them in a file. The most complete form is an environment file, `torresmo-env.yaml`, used by `torresmo up`, which also waits for the addons and runs their init steps ([Environments](environments.md)). A cluster manifest (`torresmo.yaml`) installs addons when the cluster is created:
 
 ```yaml
 apiVersion: torresmo.io/v1
@@ -814,10 +832,6 @@ kind: Cluster
 metadata:
   name: dev
 spec:
-  nodes:
-    - role: control-plane
-    - role: worker
-      count: 2
   addons:
     - name: redis
       namespace: cache
@@ -850,7 +864,7 @@ torresmo create cluster -t data-pipeline --name dev
 torresmo create cluster -t aws-dev --name dev
 ```
 
-See the [Getting Started guide](getting-started.md) for the full list of templates and their addon sets.
+See the [README](../README.md#available-templates) for the full list of templates and their addon sets.
 
 ---
 

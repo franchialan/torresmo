@@ -10,6 +10,7 @@ Torresmo integrates with [act](https://github.com/nektos/act) to execute `.githu
 - Debug failing CI jobs on your machine
 - Run workflows without consuming GitHub Actions minutes
 - Pass secrets and environment variables locally
+- Run integration jobs **against a Torresmo environment**: with `--cluster`, jobs reach its services by name ([below](#jobs-against-a-torresmo-environment))
 
 ## Prerequisites
 
@@ -114,7 +115,44 @@ torresmo workflow run [workflow-file] \
   --dry-run              # show steps without executing
   --secret KEY=VALUE     # pass secrets (repeatable)
   --env KEY=VALUE        # pass env vars (repeatable)
+  --cluster dev          # jobs join the cluster's network (see below)
 ```
+
+The containers and volumes of a failed job are removed (Torresmo passes `--rm` to act), so failed runs leave nothing behind.
+
+## Jobs against a Torresmo environment
+
+With `--cluster <name>`, the job containers join the cluster's network, so a job reaches the environment's services by name, exactly like the pods do:
+
+```yaml
+# .github/workflows/ci.yml
+name: CI
+on: [push]
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://torresmo:torresmo@postgres.default:5432/torresmo?sslmode=disable
+      REDIS_ADDR: redis.default:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -tags=integration ./...
+```
+
+```bash
+torresmo up                                # the environment: postgres, redis, ...
+torresmo workflow run ci.yml --cluster dev
+```
+
+- Use the qualified names, `<service>.<namespace>`: jobs are not in a namespace, so short names (`postgres`) do not resolve.
+- Without `--cluster`, jobs use act's default network and cannot reach the environment.
+- Containers a job starts itself through the Docker socket (Testcontainers, `docker run`) are not on the cluster's network unless they join `torresmo-<cluster>` explicitly.
+- GitHub only runs workflows from the repository's root `.github/workflows`; a workflow meant only for local runs can live elsewhere, e.g. next to the project it tests.
+
+The [tasks-api example](../examples/tasks-api) has a complete workflow ([`ci.yml`](../examples/tasks-api/.github/workflows/ci.yml)) run with `./torresmo.sh workflow`.
 
 ## Examples
 
