@@ -403,7 +403,13 @@ spec: {selector: {app: web}, ports: [{port: 80, targetPort: 80}]}
 		t.Errorf("after changing the image: %s", got)
 	}
 	e.must("delete", "service", "web", "--cluster", e.cluster)
+	// Its pods run sleep, which ignores SIGTERM as PID 1: they are killed
+	// after the short grace period instead of the runtime's 10 seconds each.
+	start := time.Now()
 	e.must("delete", "deployment", "web", "--cluster", e.cluster)
+	if took := time.Since(start); took > 9*time.Second {
+		t.Errorf("deleting 2 pods took %s", took.Round(time.Second))
+	}
 	if out, err := e.tm("delete", "deployment", "web", "--cluster", e.cluster); err == nil || !strings.Contains(out, "not found") {
 		t.Errorf("deleting a missing deployment: %q %v", out, err)
 	}
