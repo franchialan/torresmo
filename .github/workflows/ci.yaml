@@ -50,10 +50,12 @@ jobs:
       - name: E2E tests against Docker
         run: go test -tags=dockere2e -count=1 -v -timeout 30m ./test/e2e/
 
+      - name: Build torresmo for the example
+        run: go build -o "$RUNNER_TEMP/torresmo" ./cmd/torresmo
+
       - name: Example tasks-api (all, deploy, undeploy, down)
         working-directory: examples/tasks-api
         run: |
-          go build -o "$RUNNER_TEMP/torresmo" ../../cmd/torresmo
           export TORRESMO="$RUNNER_TEMP/torresmo"
           KEEP=1 ./torresmo.sh all
           ./torresmo.sh deploy
