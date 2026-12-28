@@ -260,3 +260,31 @@ func resolveClusterAllowLegacy(flagValue string) (string, error) {
 	}
 	return "", fmt.Errorf("multiple clusters found; use --cluster to specify one or set context with 'torresmo context set <name>'")
 }
+
+// resolveClusterOptional is like resolveCluster but returns an empty cluster
+// name instead of an error when no cluster exists. Used by commands that can
+// operate on a global view (workflows, pipelines) in addition to a cluster.
+func resolveClusterOptional(flagValue string) (string, error) {
+	if flagValue != "" {
+		return resolveCluster(flagValue)
+	}
+	if ctx := cluster.GetContext(); ctx != "" {
+		return resolveCluster(ctx)
+	}
+	mgr, _, err := initDeps()
+	if err != nil {
+		return "", err
+	}
+	clusters, err := mgr.ListClusters(context.Background())
+	if err != nil {
+		return "", err
+	}
+	switch len(clusters) {
+	case 0:
+		return "", nil
+	case 1:
+		return resolveCluster(clusters[0].Name)
+	default:
+		return "", fmt.Errorf("multiple clusters found; use --cluster to specify one or set context with 'torresmo context set <name>'")
+	}
+}
