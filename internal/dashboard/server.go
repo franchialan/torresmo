@@ -346,7 +346,23 @@ func formatServicePorts(portsJSON string) string {
 
 // --- Handlers ---
 
+// requireCluster responds with 409 and a helpful hint when no cluster is
+// selected. Dashboard mode supports running without any cluster so pipelines
+// and workflow history remain visible; endpoints that need a cluster use this
+// guard to fail clearly instead of panicking on a nil runtime/orchestrator.
+func (s *Server) requireCluster(w http.ResponseWriter) bool {
+	if s.cluster == "" {
+		s.writeError(w, http.StatusConflict,
+			"no cluster selected: open the dashboard with --cluster <name> or create one with 'torresmo create cluster'")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	ci, err := s.clusterMgr.GetCluster(ctx, s.cluster)
 	if err != nil {
@@ -357,6 +373,9 @@ func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	nodes, err := s.clusterMgr.GetNodes(ctx, s.cluster)
 	if err != nil {
@@ -371,6 +390,9 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePods(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	namespace := r.URL.Query().Get("namespace")
 	pods, err := s.orch.ListPods(ctx, s.cluster, namespace)
@@ -386,6 +408,9 @@ func (s *Server) handlePods(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	namespace := r.URL.Query().Get("namespace")
 	svcs, err := s.orch.ListServices(ctx, s.cluster, namespace)
@@ -401,6 +426,9 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeployments(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	namespace := r.URL.Query().Get("namespace")
 	deps, err := s.orch.ListDeployments(ctx, s.cluster, namespace)
@@ -431,6 +459,9 @@ func (s *Server) handleDeployments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	namespaces, err := s.orch.ListNamespaces(ctx, s.cluster)
 	if err != nil {
@@ -445,6 +476,9 @@ func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	namespace := r.URL.Query().Get("namespace")
 	events, err := s.orch.ListEvents(ctx, s.cluster, namespace, 20)
@@ -460,6 +494,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddons(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	ctx := r.Context()
 	addons, err := s.store.ListAddons(ctx, s.cluster)
 	if err != nil {
@@ -480,63 +517,67 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
 
-	// Cluster info
-	ci, err := s.clusterMgr.GetCluster(ctx, s.cluster)
-	if err == nil {
-		resp.Cluster = clusterInfoFromMgr(ci)
-	}
-
-	// Nodes
-	nodes, err := s.clusterMgr.GetNodes(ctx, s.cluster)
-	if err == nil {
-		resp.Nodes = make([]NodeInfo, len(nodes))
-		for i, n := range nodes {
-			resp.Nodes[i] = nodeInfoFromMgr(n)
+	// Cluster-scoped sections are skipped when no cluster is selected so the
+	// dashboard still serves pipelines and workflows in workflow-only mode.
+	if s.cluster != "" {
+		// Cluster info
+		ci, err := s.clusterMgr.GetCluster(ctx, s.cluster)
+		if err == nil {
+			resp.Cluster = clusterInfoFromMgr(ci)
 		}
-	}
 
-	// Pods (all namespaces)
-	pods, err := s.orch.ListPods(ctx, s.cluster, "")
-	if err == nil {
-		resp.Pods = make([]PodInfo, len(pods))
-		for i, p := range pods {
-			resp.Pods[i] = podInfoFromRecord(p)
+		// Nodes
+		nodes, err := s.clusterMgr.GetNodes(ctx, s.cluster)
+		if err == nil {
+			resp.Nodes = make([]NodeInfo, len(nodes))
+			for i, n := range nodes {
+				resp.Nodes[i] = nodeInfoFromMgr(n)
+			}
 		}
-	}
 
-	// Services (all namespaces)
-	svcs, err := s.orch.ListServices(ctx, s.cluster, "")
-	if err == nil {
-		resp.Services = make([]ServiceInfo, len(svcs))
-		for i, svc := range svcs {
-			resp.Services[i] = serviceInfoFromRecord(svc)
+		// Pods (all namespaces)
+		pods, err := s.orch.ListPods(ctx, s.cluster, "")
+		if err == nil {
+			resp.Pods = make([]PodInfo, len(pods))
+			for i, p := range pods {
+				resp.Pods[i] = podInfoFromRecord(p)
+			}
 		}
-	}
 
-	// Namespaces
-	namespaces, err := s.orch.ListNamespaces(ctx, s.cluster)
-	if err == nil {
-		resp.Namespaces = make([]NamespaceInfo, len(namespaces))
-		for i, ns := range namespaces {
-			resp.Namespaces[i] = namespaceInfoFromRecord(ns)
+		// Services (all namespaces)
+		svcs, err := s.orch.ListServices(ctx, s.cluster, "")
+		if err == nil {
+			resp.Services = make([]ServiceInfo, len(svcs))
+			for i, svc := range svcs {
+				resp.Services[i] = serviceInfoFromRecord(svc)
+			}
 		}
-	}
 
-	// Events (last 20)
-	events, err := s.orch.ListEvents(ctx, s.cluster, "", 20)
-	if err == nil {
-		resp.Events = make([]EventInfo, len(events))
-		for i, e := range events {
-			resp.Events[i] = eventInfoFromRecord(e)
+		// Namespaces
+		namespaces, err := s.orch.ListNamespaces(ctx, s.cluster)
+		if err == nil {
+			resp.Namespaces = make([]NamespaceInfo, len(namespaces))
+			for i, ns := range namespaces {
+				resp.Namespaces[i] = namespaceInfoFromRecord(ns)
+			}
 		}
-	}
 
-	// Addons
-	addons, err := s.store.ListAddons(ctx, s.cluster)
-	if err == nil {
-		resp.Addons = make([]AddonInfo, len(addons))
-		for i, a := range addons {
-			resp.Addons[i] = addonInfoFromRecord(a)
+		// Events (last 20)
+		events, err := s.orch.ListEvents(ctx, s.cluster, "", 20)
+		if err == nil {
+			resp.Events = make([]EventInfo, len(events))
+			for i, e := range events {
+				resp.Events[i] = eventInfoFromRecord(e)
+			}
+		}
+
+		// Addons
+		addons, err := s.store.ListAddons(ctx, s.cluster)
+		if err == nil {
+			resp.Addons = make([]AddonInfo, len(addons))
+			for i, a := range addons {
+				resp.Addons[i] = addonInfoFromRecord(a)
+			}
 		}
 	}
 
@@ -729,6 +770,9 @@ type PodDetailResponse struct {
 
 // handlePodRoute dispatches /api/pods/{namespace}/{name}[/logs|/exec] routes.
 func (s *Server) handlePodRoute(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCluster(w) {
+		return
+	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/pods/"), "/")
 
 	switch {

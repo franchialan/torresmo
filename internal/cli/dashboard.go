@@ -29,7 +29,10 @@ var dashboardCmd = &cobra.Command{
 		webMode, _ := cmd.Flags().GetBool("web")
 		port, _ := cmd.Flags().GetInt("port")
 
-		clusterName, err := resolveCluster(clusterFlag)
+		// The dashboard also works in workflow-only mode: when no cluster
+		// exists the panel still serves workflow and pipeline history, and
+		// cluster-scoped sections render empty with a hint.
+		clusterName, err := resolveClusterOptional(clusterFlag)
 		if err != nil {
 			return err
 		}
@@ -124,7 +127,19 @@ func renderDashboard(ctx context.Context, clusterName string, mgr *cluster.Manag
 	fmt.Print("\033[2J\033[H")
 
 	now := time.Now().Format("15:04:05")
-	fmt.Printf("🐷 Torresmo Dashboard — cluster: %s             (refreshed: %s)\n\n", clusterName, now)
+	header := "no cluster (workflow-only mode)"
+	if clusterName != "" {
+		header = "cluster: " + clusterName
+	}
+	fmt.Printf("🐷 Torresmo Dashboard — %s             (refreshed: %s)\n\n", header, now)
+
+	if clusterName == "" {
+		fmt.Println("No cluster selected. Cluster sections are hidden; see 'torresmo logs' for workflow runs,")
+		fmt.Println("or run 'torresmo dashboard --web' for the full panel with workflow and pipeline history.")
+		fmt.Println()
+		fmt.Println("Press Ctrl+C to exit")
+		return
+	}
 
 	// Nodes
 	nodes, err := mgr.GetNodes(ctx, clusterName)
