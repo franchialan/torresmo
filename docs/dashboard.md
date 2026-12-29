@@ -89,6 +89,17 @@ Pass `--host 0.0.0.0` only if you really need to reach the dashboard from anothe
 
 ---
 
+## Workflow-only mode
+
+The dashboard opens without a cluster: a banner at the top of the web panel (and a one-line message in the TUI) says so, and the cluster-scoped sections are hidden. **Workflows** and **pipelines** keep working, so you can inspect their history after a `torresmo workflow run` or `torresmo pipeline run` even before creating a cluster.
+
+- `GET /api/overview` returns `cluster: null` and empty lists for the cluster-scoped sections; workflow and pipeline fields are populated.
+- Cluster-scoped endpoints (`/api/pods`, `/api/nodes`, `/api/services`, …) answer **`409 Conflict`** with a JSON body: `{"error": "no cluster selected: …"}`. The web panel does not call them in this mode.
+
+Open a cluster-scoped view with `torresmo dashboard --cluster <name>`, or create a cluster with `torresmo create cluster`.
+
+---
+
 ## Dashboard Sections
 
 ### Cluster Overview
