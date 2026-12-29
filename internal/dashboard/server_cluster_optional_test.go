@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/torresmo-dev/torresmo/internal/cluster"
+	"github.com/torresmo-dev/torresmo/internal/orchestrator"
+	"github.com/torresmo-dev/torresmo/internal/runtime"
 	"github.com/torresmo-dev/torresmo/internal/storage"
+	"github.com/torresmo-dev/torresmo/internal/storage/sqlite"
 )
 
 // These tests pin the dashboard's behaviour when there is no cluster selected
@@ -153,5 +158,108 @@ func TestNoCluster_OverviewReturnsWorkflowsAndPipelines(t *testing.T) {
 	}
 	if len(resp.Pipelines) != 1 || resp.Pipelines[0].ID != "pl-1" {
 		t.Errorf("pipelines = %+v, want the stub run", resp.Pipelines)
+	}
+}
+
+// --- Clusters list ---
+
+// seedCluster creates a cluster and installs an addon so the dashboard has
+// something meaningful to list. It returns a Server configured to view it.
+func seedTwoClusters(t *testing.T) *Server {
+	t.Helper()
+	rt := runtime.NewMockRuntime()
+	store, err := sqlite.New(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	mgr := cluster.NewManager(rt, store)
+	if err := mgr.CreateCluster(context.Background(), "dev", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.CreateCluster(context.Background(), "ci", "light", ""); err != nil {
+		t.Fatal(err)
+	}
+	return &Server{cluster: "dev", clusterMgr: mgr, orch: orchestrator.New(rt, store), store: store}
+}
+
+func TestClustersListMarksTheActiveOne(t *testing.T) {
+	s := seedTwoClusters(t)
+
+	rec := httptest.NewRecorder()
+	s.handleClusters(rec, httptest.NewRequest(http.MethodGet, "/api/clusters", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code=%d, want 200\n%s", rec.Code, rec.Body)
+	}
+	var cs []ClusterInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &cs); err != nil {
+		t.Fatalf("not JSON: %v (%s)", err, rec.Body)
+	}
+	if len(cs) != 2 {
+		t.Fatalf("got %d clusters, want 2", len(cs))
+	}
+	byName := map[string]ClusterInfo{cs[0].Name: cs[0], cs[1].Name: cs[1]}
+	if !byName["dev"].Active {
+		t.Error("dev is the dashboard's cluster and must be marked active")
+	}
+	if byName["ci"].Active {
+		t.Error("ci must not be marked active")
+	}
+	if byName["ci"].Profile != "light" {
+		t.Errorf("ci profile = %q, want light (so the UI can show it)", byName["ci"].Profile)
+	}
+	// omitempty keeps the active field out for inactive clusters, which the
+	// UI reads as a falsy value. We check the raw JSON because unmarshaling
+	// into ClusterInfo would default to false either way.
+	if raw := rec.Body.String(); !strings.Contains(raw, `"name":"dev"`) || !strings.Contains(raw, `"active":true`) {
+		t.Errorf("active missing from the dev entry in %q", raw)
+	}
+	if strings.Count(rec.Body.String(), `"active":`) != 1 {
+		t.Errorf("active appears %d times in %q; want 1 (only the selected cluster)", strings.Count(rec.Body.String(), `"active":`), rec.Body.String())
+	}
+}
+
+func TestClustersListWorksWithoutASelectedCluster(t *testing.T) {
+	s := seedTwoClusters(t)
+	s.cluster = "" // workflow-only mode, used by `torresmo dashboard` with no cluster
+
+	rec := httptest.NewRecorder()
+	s.handleClusters(rec, httptest.NewRequest(http.MethodGet, "/api/clusters", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code=%d, want 200: /api/clusters is global and must work without a selected cluster", rec.Code)
+	}
+	var cs []ClusterInfo
+	_ = json.Unmarshal(rec.Body.Bytes(), &cs)
+	for _, c := range cs {
+		if c.Active {
+			t.Errorf("no cluster must be active in workflow-only mode, got %q", c.Name)
+		}
+	}
+}
+
+func TestOverviewIncludesTheClusterList(t *testing.T) {
+	s := seedTwoClusters(t)
+
+	rec := httptest.NewRecorder()
+	s.handleOverview(rec, httptest.NewRequest(http.MethodGet, "/api/overview", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("overview code=%d\n%s", rec.Code, rec.Body)
+	}
+	var resp OverviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("not JSON: %v", err)
+	}
+	if len(resp.Clusters) != 2 {
+		t.Fatalf("overview.clusters = %d, want 2 (the list drives the UI card)", len(resp.Clusters))
+	}
+	active := 0
+	for _, c := range resp.Clusters {
+		if c.Active {
+			active++
+		}
+	}
+	if active != 1 {
+		t.Errorf("active clusters in overview = %d, want 1", active)
 	}
 }

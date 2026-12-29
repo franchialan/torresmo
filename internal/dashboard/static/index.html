@@ -962,11 +962,11 @@
 
         <div class="stats" id="stats">
             <div class="stat-card">
-                <div class="stat-icon nodes">🖥️</div>
+                <div class="stat-icon nodes">🧊</div>
                 <div class="stat-info">
-                    <div class="stat-value" id="stat-nodes">—</div>
-                    <div class="stat-label">Nodes</div>
-                    <div class="stat-sub" id="stat-nodes-sub"></div>
+                    <div class="stat-value" id="stat-clusters">—</div>
+                    <div class="stat-label">Clusters</div>
+                    <div class="stat-sub" id="stat-clusters-sub"></div>
                 </div>
             </div>
             <div class="stat-card">
@@ -1006,21 +1006,21 @@
             <div class="live-targets" id="live-targets"></div>
         </div>
 
-        <div class="section" id="nodes-section">
+        <div class="section" id="clusters-section">
             <div class="section-header">
-                <div class="section-title">🖥️ Nodes <span class="section-count" id="nodes-count">0</span></div>
+                <div class="section-title">🧊 Clusters <span class="section-count" id="clusters-count">0</span></div>
             </div>
             <div class="table-wrap">
                 <table>
                     <thead>
                         <tr>
                             <th>Name</th>
-                            <th>Role</th>
+                            <th>Profile</th>
                             <th>Status</th>
-                            <th>Address</th>
+                            <th>Pod CIDR</th>
                         </tr>
                     </thead>
-                    <tbody id="nodes-body">
+                    <tbody id="clusters-body">
                         <tr><td colspan="4" class="empty-state">Loading…</td></tr>
                     </tbody>
                 </table>
@@ -1272,16 +1272,14 @@
             $('stats').style.display = hasCluster ? '' : 'none';
 
             // Stat cards
-            const nodes = data.nodes || [];
+            const clusters = data.clusters || [];
             const pods = data.pods || [];
             const services = data.services || [];
             const addons = data.addons || [];
             const events = data.events || [];
 
-            const readyNodes = cluster.readyNodes != null ? cluster.readyNodes : nodes.filter(function(n) { return n.phase === 'Running' || n.phase === 'Ready'; }).length;
-
-            $('stat-nodes').textContent = nodes.length;
-            $('stat-nodes-sub').textContent = readyNodes + '/' + nodes.length + ' ready';
+            $('stat-clusters').textContent = clusters.length;
+            $('stat-clusters-sub').textContent = hasCluster ? ('viewing ' + cluster.name) : (clusters.length ? 'none selected' : 'none yet');
 
             const runningPods = pods.filter(function(p) { return p.phase === 'Running' || p.phase === 'Succeeded'; }).length;
             $('stat-pods').textContent = pods.length;
@@ -1297,17 +1295,20 @@
             const runningAddons = addons.filter(function(a) { return a.phase === 'Running'; }).length;
             $('stat-addons-sub').textContent = runningAddons + ' running';
 
-            // Nodes table
-            $('nodes-count').textContent = nodes.length;
-            if (nodes.length === 0) {
-                $('nodes-body').innerHTML = '<tr><td colspan="4" class="empty-state">No nodes found</td></tr>';
+            // Clusters table. The active cluster is highlighted; the badge uses
+            // the existing role-badge styles (worker for background, default
+            // for the active one) so no new CSS is needed.
+            $('clusters-count').textContent = clusters.length;
+            if (clusters.length === 0) {
+                $('clusters-body').innerHTML = '<tr><td colspan="4" class="empty-state">No clusters. Create one with <code>torresmo create cluster</code>.</td></tr>';
             } else {
-                $('nodes-body').innerHTML = nodes.map(function(n) {
-                    return '<tr>' +
-                        '<td class="mono">' + escapeHtml(n.name) + '</td>' +
-                        '<td>' + roleBadge(n.role) + '</td>' +
-                        '<td>' + statusBadge(n.phase) + '</td>' +
-                        '<td class="mono">' + escapeHtml(n.address) + '</td>' +
+                $('clusters-body').innerHTML = clusters.map(function(c) {
+                    var activeBadge = c.active ? ' <span class="role-badge">active</span>' : '';
+                    return '<tr' + (c.active ? ' style="background:rgba(63,185,80,.06)"' : '') + '>' +
+                        '<td class="mono">' + escapeHtml(c.name) + activeBadge + '</td>' +
+                        '<td>' + escapeHtml(c.profile || '—') + '</td>' +
+                        '<td>' + statusBadge(c.phase) + '</td>' +
+                        '<td class="mono">' + escapeHtml(c.podCIDR || '—') + '</td>' +
                         '</tr>';
                 }).join('');
             }

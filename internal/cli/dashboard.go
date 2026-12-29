@@ -141,18 +141,23 @@ func renderDashboard(ctx context.Context, clusterName string, mgr *cluster.Manag
 		return
 	}
 
-	// Nodes
-	nodes, err := mgr.GetNodes(ctx, clusterName)
+	// Clusters: a view of every cluster, with a marker for the one being
+	// rendered. Useful when several ambients are running side by side.
+	clusters, err := mgr.ListClusters(ctx)
 	if err == nil {
-		fmt.Printf("Nodes (%d)\n", len(nodes))
+		fmt.Printf("Clusters (%d)\n", len(clusters))
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		_, _ = fmt.Fprintln(w, "  NAME\tROLE\tSTATUS\tADDRESS")
-		for _, n := range nodes {
-			_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", n.Name, n.Role, n.Phase, n.Address)
+		_, _ = fmt.Fprintln(w, "  NAME\tPROFILE\tSTATUS\tPOD CIDR")
+		for _, c := range clusters {
+			marker := " "
+			if c.Name == clusterName {
+				marker = "*"
+			}
+			_, _ = fmt.Fprintf(w, "%s %s\t%s\t%s\t%s\n", marker, c.Name, c.Profile, c.Phase, c.PodCIDR)
 		}
 		_ = w.Flush()
 	} else {
-		fmt.Printf("Nodes: error: %v\n", err)
+		fmt.Printf("Clusters: error: %v\n", err)
 	}
 	fmt.Println()
 
