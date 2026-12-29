@@ -186,7 +186,18 @@ torresmo apply -f <file|dir> [--cluster <name>]
 | `apps/v1` | Deployment |
 | `v1` | Pod, Service, Namespace |
 
-Existing Kubernetes manifests that use these kinds work without modification. Other kinds (for example Job, StatefulSet or ConfigMap) are rejected with `unsupported kind`.
+Only a subset of each kind is read: the fields below. Everything else in the manifest (probes, resources, `imagePullPolicy`, `envFrom`, `volumes`, `initContainers`, …) is accepted without error and **has no effect**, because there is no Kubernetes API server to act on it. Other kinds (`ConfigMap`, `Secret`, `Ingress`, `Job`, `StatefulSet`, CRDs, …) are rejected with `unsupported kind`.
+
+**What each kind uses:**
+
+| Kind | Used | Ignored |
+|---|---|---|
+| `Pod` | `metadata.name`, `metadata.namespace`, `metadata.labels`; `spec.containers[0].name`, `.image`, `.command`, `.args`, `.ports[].containerPort` / `.protocol`, `.env[]` | every other container in `containers[]`; probes, `resources`, `imagePullPolicy`, `envFrom`, `valueFrom`, `volumes`/`volumeMounts`, `initContainers`, `restartPolicy`, `nodeSelector`, `tolerations`, `affinity` |
+| `Deployment` | `metadata.name`, `metadata.namespace`, `metadata.labels`; `spec.replicas`; `spec.template.metadata.labels` (used as the service selector); `spec.template.spec.containers[0]` (same subset as Pod) |`spec.selector.matchLabels` (the template's labels are used instead), `spec.strategy`, `revisionHistoryLimit`; everything the Pod subset ignores |
+| `Service` | `metadata.name`, `metadata.namespace`; `spec.selector`, `spec.ports[].port` / `.targetPort` / `.protocol` / `.name` | `spec.type` (every service behaves like `ClusterIP`), `clusterIP`, `sessionAffinity`, `externalTrafficPolicy`; UDP ports of a service whose `port` differs from `targetPort` (a relay serves the TCP ones, [environments](environments.md#service-names)) |
+| `Namespace` | `metadata.name` | `spec` |
+
+Images come from your Docker or Podman directly: a local build (`docker build -t my-api:dev .`) works without a registry. Private registries use your usual `docker login`.
 
 **Applying again** makes the cluster match the file:
 

@@ -437,8 +437,8 @@ footer p{margin-top:8px}
     </div>
     <div class="card feature-card">
       <span class="icon">🔄</span>
-      <h3>Kubernetes Manifests</h3>
-      <p>Your Pods, Deployments, Services and Namespaces work as they are, with locally built images and no registry. There is no Kubernetes API server.</p>
+      <h3>Kubernetes Manifests (a small subset)</h3>
+      <p><code>torresmo apply -f</code> reads Kubernetes YAML for Pod, Deployment, Service and Namespace, with a <a href="https://github.com/franchialan/torresmo/blob/main/docs/cli-reference.md#torresmo-apply">small subset of fields</a>. Other kinds and fields are ignored or rejected; there is no Kubernetes API server.</p>
     </div>
     <div class="card feature-card">
       <span class="icon">📸</span>
