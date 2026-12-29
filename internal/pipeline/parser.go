@@ -26,17 +26,17 @@ type Base struct {
 
 // Target defines a pipeline target (step).
 type Target struct {
-	Name         string         `hcl:"name,label"`
-	From         string         `hcl:"from,optional"`
-	FromImage    string         `hcl:"from_image,optional"`
-	DependsOn    []string       `hcl:"depends_on,optional"`
-	NeedsCluster bool           `hcl:"needs_cluster,optional"`
-	Addons       []string       `hcl:"addons,optional"`
-	Copies       []Copy         `hcl:"copy,block"`
-	Runs         []Run          `hcl:"run,block"`
-	Artifacts    []Artifact     `hcl:"artifact,block"`
+	Name          string         `hcl:"name,label"`
+	From          string         `hcl:"from,optional"`
+	FromImage     string         `hcl:"from_image,optional"`
+	DependsOn     []string       `hcl:"depends_on,optional"`
+	NeedsCluster  bool           `hcl:"needs_cluster,optional"`
+	Addons        []string       `hcl:"addons,optional"`
+	Copies        []Copy         `hcl:"copy,block"`
+	Runs          []Run          `hcl:"run,block"`
+	Artifacts     []Artifact     `hcl:"artifact,block"`
 	CopyArtifacts []CopyArtifact `hcl:"copy_artifact,block"`
-	EnvBlocks    []EnvBlock     `hcl:"env,block"`
+	EnvBlocks     []EnvBlock     `hcl:"env,block"`
 }
 
 // Copy defines a file copy from host to container.
@@ -263,5 +263,3 @@ func (t *Target) GetEnvVars() map[string]string {
 	}
 	return env
 }
-
-

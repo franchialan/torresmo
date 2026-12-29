@@ -272,12 +272,19 @@ func (m *MockRuntime) ExecInContainer(_ context.Context, id string, cmd []string
 	if !ok {
 		return nil, fmt.Errorf("container %s not found", id)
 	}
+	var res *ExecResult
 	if onExec != nil {
-		if r := onExec(id, cmd); r != nil {
-			return r, nil
-		}
+		res = onExec(id, cmd)
 	}
-	return &ExecResult{ExitCode: 0, Output: ""}, nil
+	if res == nil {
+		res = &ExecResult{ExitCode: 0}
+	}
+	// Mimic the real runtimes: Output goes to the caller's Stdout if set, so
+	// tests exercising code that reads the stream work as in production.
+	if res.Output != "" && opts.Stdout != nil {
+		_, _ = opts.Stdout.Write([]byte(res.Output))
+	}
+	return res, nil
 }
 
 func (m *MockRuntime) ContainerLogs(_ context.Context, _ string, _ LogOptions) (io.ReadCloser, error) {
