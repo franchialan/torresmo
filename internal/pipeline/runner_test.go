@@ -231,3 +231,59 @@ func TestClusterPreparationErrorFailsTheTarget(t *testing.T) {
 		t.Errorf("integration = %+v, want the preparation error", r)
 	}
 }
+
+func TestRunErrorIncludesTheOutputTail(t *testing.T) {
+	rt := runtime.NewMockRuntime()
+	// The mock never writes to the exec's stdout/stderr, so we simulate it
+	// here: it writes a few lines (via Stdout) and reports a non-zero exit.
+	rt.OnExec(func(_ string, cmd []string) *runtime.ExecResult {
+		// Only the shell "run" commands get the special treatment.
+		if len(cmd) < 3 || cmd[0] != "sh" || cmd[1] != "-c" || !strings.Contains(cmd[2], "echo FROM-TEST") {
+			return nil
+		}
+		return &runtime.ExecResult{ExitCode: 1, Output: "line 1\nline 2 with details\n"}
+	})
+
+	results := runOne(t, `
+version = "0.1"
+target "t" {
+  from_image = "alpine:3.19"
+  run "echo FROM-TEST; exit 1" {}
+}`, rt, t.TempDir())
+	if len(results) != 1 {
+		t.Fatalf("results = %+v", results)
+	}
+	r := results[0]
+	if r.Status != "failed" || r.Error == nil {
+		t.Fatalf("result = %+v", r)
+	}
+	msg := r.Error.Error()
+	// The command and the exit code must be there, as before.
+	for _, want := range []string{"echo FROM-TEST", "exited with code 1"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q is missing %q", msg, want)
+		}
+	}
+	// The tail must mention lines from the Output.
+	for _, want := range []string{"line 1", "line 2 with details"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q is missing the output tail line %q", msg, want)
+		}
+	}
+	// When the mock returns no output, the suffix tells the user how to see it.
+	rt.OnExec(func(_ string, cmd []string) *runtime.ExecResult {
+		if len(cmd) >= 3 && cmd[0] == "sh" && strings.Contains(cmd[2], "exit 2") {
+			return &runtime.ExecResult{ExitCode: 2}
+		}
+		return nil
+	})
+	results = runOne(t, `
+version = "0.1"
+target "t" {
+  from_image = "alpine:3.19"
+  run "exit 2" {}
+}`, rt, t.TempDir())
+	if !strings.Contains(results[0].Error.Error(), "no output captured") {
+		t.Errorf("silent failure error = %q, want a 'no output captured' hint", results[0].Error)
+	}
+}

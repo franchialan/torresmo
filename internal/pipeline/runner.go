@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -361,20 +362,21 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		}
 	}
 
-	// Execute run blocks.
+	// Execute run blocks. The combined output of each run is tee'd into a
+	// ring buffer so an error can carry the last few lines, not just the
+	// exit code. In verbose mode the user already sees everything live.
 	for i, run := range target.Runs {
 		r.printStep(targetName, fmt.Sprintf("run [%d/%d]: %s", i+1, len(target.Runs), run.Command))
 
 		cmd := []string{"sh", "-c", run.Command}
 
-		var stdout io.Writer
+		tail := newTailBuffer(errorTailLines)
+		var stdout io.Writer = tail
 		if r.verbose {
-			stdout = &prefixWriter{
+			stdout = io.MultiWriter(tail, &prefixWriter{
 				prefix: fmt.Sprintf("  [%s] │ ", targetName),
 				w:      os.Stdout,
-			}
-		} else {
-			stdout = io.Discard
+			})
 		}
 
 		execResult, err := r.runtime.ExecInContainer(ctx, containerID, cmd, runtime.ExecOptions{
@@ -383,14 +385,14 @@ func (r *Runner) runTarget(ctx context.Context, targetName string) *RunResult {
 		})
 		if err != nil {
 			result.Status = "failed"
-			result.Error = fmt.Errorf("executing %q: %w", run.Command, err)
+			result.Error = fmt.Errorf("executing %q: %w\n%s", run.Command, err, indentOutputIfAny(tail))
 			result.Duration = time.Since(start)
 			r.trackFailure(ctx, targetName, result)
 			return result
 		}
 		if execResult != nil && execResult.ExitCode != 0 {
 			result.Status = "failed"
-			result.Error = fmt.Errorf("command %q exited with code %d", run.Command, execResult.ExitCode)
+			result.Error = fmt.Errorf("command %q exited with code %d%s", run.Command, execResult.ExitCode, withOutputSuffix(tail))
 			result.Duration = time.Since(start)
 			r.trackFailure(ctx, targetName, result)
 			return result
@@ -571,4 +573,84 @@ func tarDir(dir string, w io.Writer) error {
 		return err
 	}
 	return tw.Close()
+}
+
+// errorTailLines is how many trailing output lines a failed run adds to its
+// error. Enough to show a shell's error context without flooding the terminal.
+const errorTailLines = 20
+
+// tailBuffer keeps the last N lines written to it, like `tail -n N`. Safe for
+// concurrent writers.
+type tailBuffer struct {
+	mu    sync.Mutex
+	lines []string
+	n     int
+	pend  string // bytes received after the last newline, not yet a full line
+}
+
+func newTailBuffer(n int) *tailBuffer { return &tailBuffer{n: n} }
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pend += string(p)
+	for {
+		i := strings.IndexByte(b.pend, '\n')
+		if i < 0 {
+			break
+		}
+		b.add(b.pend[:i])
+		b.pend = b.pend[i+1:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) add(line string) {
+	b.lines = append(b.lines, line)
+	if len(b.lines) > b.n {
+		b.lines = b.lines[len(b.lines)-b.n:]
+	}
+}
+
+// String returns the buffered lines (with the trailing partial line, if any).
+// Blank-only lines are dropped so the tail is tighter.
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]string, 0, len(b.lines)+1)
+	for _, l := range b.lines {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	if strings.TrimSpace(b.pend) != "" {
+		out = append(out, b.pend)
+	}
+	return strings.Join(out, "\n")
+}
+
+// withOutputSuffix is withOutput as a dot-prefixed suffix for Errorf.
+func withOutputSuffix(tail *tailBuffer) string {
+	if s := tail.String(); s != "" {
+		return "\n  output (last " + strconv.Itoa(errorTailLines) + " lines):\n" + indentOutput(s)
+	}
+	return " (no output captured; re-run with --verbose to see the command's output)"
+}
+
+// indentOutputIfAny returns the tail already indented, or an empty line if
+// nothing was captured.
+func indentOutputIfAny(tail *tailBuffer) string {
+	if out := tail.String(); out != "" {
+		return "  output (last " + strconv.Itoa(errorTailLines) + " lines):\n" + indentOutput(out)
+	}
+	return ""
+}
+
+// indentOutput indents every line so the tail stands apart from the error line.
+func indentOutput(s string) string {
+	parts := strings.Split(s, "\n")
+	for i := range parts {
+		parts[i] = "    " + parts[i]
+	}
+	return strings.Join(parts, "\n")
 }

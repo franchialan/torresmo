@@ -1500,10 +1500,13 @@
                 return;
             }
 
-            // Build the new rows into a detached fragment. We transplant the
-            // already-expanded <tr>s (summary + logs) from the current tbody
-            // over the ones we built, so the log pane keeps its scroll
-            // position and the user's selection across each 3 s refresh.
+            // Reconcile in place. The expanded row's <tr>s are never removed
+            // from the DOM, which keeps the log pane's scroll position (any
+            // reparent, even appendChild of the same node, can reset it in
+            // Chromium and WebKit).
+            //
+            // Build a template tbody, diff against the live tbody by wf id,
+            // and surgically insert/update/remove rows.
             var scratch = document.createElement('tbody');
             scratch.innerHTML = workflows.map(function(w) {
                 var statusIcon = w.status === 'success' ? '✅' :
@@ -1523,35 +1526,62 @@
                     '</tr>';
             }).join('');
 
-            // Keep the live expanded pair in place.
-            if (expandedWfId) {
-                var liveSummary = tbody.querySelector('.pipeline-row[data-wf-id="' + cssEscape(expandedWfId) + '"]');
-                var liveLogs = tbody.querySelector('#wf-logs-' + cssEscape(expandedWfId));
-                var newSummary = scratch.querySelector('.pipeline-row[data-wf-id="' + cssEscape(expandedWfId) + '"]');
-                var newLogs = scratch.querySelector('#wf-logs-' + cssEscape(expandedWfId));
-                if (liveSummary && liveLogs && newSummary && newLogs) {
-                    // Update the summary row's columns in place, so status and duration
-                    // refresh without losing the row's expanded class or the logs pane.
-                    liveSummary.children[0].innerHTML = newSummary.children[0].innerHTML;
-                    liveSummary.children[4].innerHTML = newSummary.children[4].innerHTML;
-                    // Replace the rows we built in the fragment with the live ones.
-                    newSummary.parentNode.replaceChild(liveSummary, newSummary);
-                    newLogs.parentNode.replaceChild(liveLogs, newLogs);
-                }
+            // Index the new rows by id so we can walk the live tbody once.
+            var newById = {};
+            for (var i = 0; i < scratch.children.length; i += 2) {
+                var newSum = scratch.children[i];
+                var id = newSum.getAttribute('data-wf-id');
+                newById[id] = { summary: newSum, logs: scratch.children[i + 1] };
             }
-            tbody.innerHTML = '';
-            while (scratch.firstChild) { tbody.appendChild(scratch.firstChild); }
 
-            // Make sure the transplanted expanded row still has its classes
-            // (nothing else to do: the log pane is unchanged).
-            if (expandedWfId) {
-                var row = document.querySelector('.pipeline-row[data-wf-id="' + cssEscape(expandedWfId) + '"]');
-                var logsRow = $('wf-logs-' + expandedWfId);
-                if (row && logsRow) {
-                    row.classList.add('expanded');
-                    logsRow.classList.add('visible');
+            var liveIds = {};
+            var walker = tbody.firstElementChild;
+            var lastLiveNode = null; // the live summary of the last known id
+            while (walker) {
+                var next = walker.nextElementSibling;
+                var id = walker.classList && walker.classList.contains('pipeline-row') ? walker.getAttribute('data-wf-id') : null;
+                if (id && newById[id]) {
+                    // Update the live summary in place (status, duration/error).
+                    var updated = newById[id].summary;
+                    walker.children[0].innerHTML = updated.children[0].innerHTML;
+                    walker.children[4].innerHTML = updated.children[4].innerHTML;
+                    liveIds[id] = true;
+                    lastLiveNode = walker;
+                    // Skip the logs <tr> that follows.
+                    walker = next;
+                    if (walker) { next = walker.nextElementSibling; }
+                } else if (!id && walker.classList && walker.classList.contains('pipeline-steps-row')) {
+                    // Orphan logs row for a workflow that no longer exists; drop it.
+                    tbody.removeChild(walker);
+                } else if (id && !newById[id]) {
+                    // Workflow is gone; drop its summary and its logs row.
+                    var logs = next && next.classList && next.classList.contains('pipeline-steps-row') ? next : null;
+                    tbody.removeChild(walker);
+                    if (logs) {
+                        next = logs.nextElementSibling;
+                        tbody.removeChild(logs);
+                    }
+                } else {
+                    tbody.removeChild(walker);
                 }
+                walker = next;
             }
+
+            // Insert any new workflow rows. They come from the top of the
+            // list, so we prepend them (newest first).
+            var inserts = [];
+            for (var j = 0; j < scratch.children.length; j += 2) {
+                var id2 = scratch.children[j].getAttribute('data-wf-id');
+                if (!liveIds[id2]) { inserts.push([scratch.children[j], scratch.children[j + 1]]); }
+            }
+            // Insert in reverse so insertBefore(..., firstChild) preserves the
+            // original order of the new rows.
+            for (var k = inserts.length - 1; k >= 0; k--) {
+                tbody.insertBefore(inserts[k][1], tbody.firstChild); // logs first
+                tbody.insertBefore(inserts[k][0], tbody.firstChild); // then summary (ends up above logs)
+            }
+
+            // Expanded classes are intrinsic to the live row, nothing to do.
         }
 
         // cssEscape quotes an id or attribute value for use in a CSS selector.
