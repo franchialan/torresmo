@@ -200,25 +200,18 @@ torresmo up
 # → "Works on my machine" becomes "works on everyone's machine"
 ```
 
-### 🔄 Kubernetes Manifests
+### 🔄 Kubernetes Manifests (a small subset)
 
-Already have Kubernetes manifests? Pods, Deployments, Services and Namespaces work as they are, and applying them again is safe:
+`torresmo apply -f` reads Kubernetes YAML for `Pod`, `Deployment`, `Service` and `Namespace`, so a file from your project runs without a new format:
 
 ```bash
-# Standard K8s YAML — works without modification
-torresmo apply -f k8s/deployment.yaml    # apiVersion: apps/v1 ✅
-torresmo apply -f k8s/service.yaml       # apiVersion: v1 ✅
-torresmo apply -f k8s/                   # entire directory ✅
+torresmo apply -f k8s/deployment.yaml    # apiVersion: apps/v1
+torresmo apply -f k8s/                   # whole directory
 ```
 
-Supported kinds:
-- `torresmo.io/v1` (native): Pod, Deployment, Service, Namespace
-- `apps/v1`: Deployment
-- `v1`: Pod, Service, Namespace
+Only a **small subset of fields** has an effect; the rest is read and ignored, because there is no Kubernetes API server to act on it. The [CLI reference for `torresmo apply`](docs/cli-reference.md#torresmo-apply) lists each kind, what is used and what is ignored (probes, resources, `imagePullPolicy`, `envFrom`, `volumes`, `initContainers`, several containers in a pod, …).
 
-Manifests using these kinds work without changes. Other kinds (for example Job, StatefulSet or ConfigMap) are rejected with `unsupported kind`.
-
-> **Note:** there is no Kubernetes API server: `kubectl`, ConfigMaps, Secrets, RBAC, CRDs and operators are not available. See [Limits](docs/environments.md#limits).
+Everything else (`ConfigMap`, `Secret`, `Ingress`, `Job`, `StatefulSet`, CRDs, RBAC, operators) is rejected with `unsupported kind` or `unsupported apiVersion`. If your app talks to the Kubernetes API itself, use kind or k3d.
 
 ### 🐳 Docker Compose Migration
 
