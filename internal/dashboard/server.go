@@ -71,6 +71,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 	// API endpoints
 	mux.HandleFunc("/api/cluster", s.handleCluster)
+	mux.HandleFunc("/api/clusters", s.handleClusters)
 	mux.HandleFunc("/api/nodes", s.handleNodes)
 	mux.HandleFunc("/api/pods", s.handlePods)
 	mux.HandleFunc("/api/pods/", s.handlePodRoute)
@@ -130,6 +131,7 @@ func (s *Server) writeError(w http.ResponseWriter, status int, msg string) {
 
 type OverviewResponse struct {
 	Cluster    *ClusterInfo      `json:"cluster"`
+	Clusters   []ClusterInfo     `json:"clusters"`
 	Nodes      []NodeInfo        `json:"nodes"`
 	Pods       []PodInfo         `json:"pods"`
 	Services   []ServiceInfo     `json:"services"`
@@ -149,6 +151,9 @@ type ClusterInfo struct {
 	Nodes      int    `json:"nodes"`
 	ReadyNodes int    `json:"readyNodes"`
 	PodCIDR    string `json:"podCIDR"`
+	// Active is true for the cluster the dashboard is viewing. Set by the
+	// handlers that return a list; empty for a single cluster response.
+	Active bool `json:"active,omitempty"`
 }
 
 type NodeInfo struct {
@@ -372,6 +377,25 @@ func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, clusterInfoFromMgr(ci))
 }
 
+// handleClusters lists every cluster known to the runtime, so a user with
+// several environments can see them at a glance and tell which one the
+// dashboard is viewing. It works without a selected cluster.
+func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	cs, err := s.clusterMgr.ListClusters(ctx)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, fmt.Sprintf("listing clusters: %v", err))
+		return
+	}
+	out := make([]ClusterInfo, len(cs))
+	for i, c := range cs {
+		ci := clusterInfoFromMgr(&c)
+		ci.Active = c.Name == s.cluster
+		out[i] = *ci
+	}
+	s.writeJSON(w, out)
+}
+
 func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	if !s.requireCluster(w) {
 		return
@@ -515,6 +539,21 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	resp := OverviewResponse{
 		Timestamp: time.Now().Format(time.RFC3339),
+	}
+
+	// The cluster list is global, so it is useful in workflow-only mode too.
+	// The nil-check matches the handleOverview test in #26, which stubs the
+	// store but no manager; it is also defensive in case a future constructor
+	// forgets to pass one.
+	if s.clusterMgr != nil {
+		if cs, err := s.clusterMgr.ListClusters(ctx); err == nil {
+			resp.Clusters = make([]ClusterInfo, len(cs))
+			for i, c := range cs {
+				ci := clusterInfoFromMgr(&c)
+				ci.Active = c.Name == s.cluster
+				resp.Clusters[i] = *ci
+			}
+		}
 	}
 
 	// Cluster-scoped sections are skipped when no cluster is selected so the

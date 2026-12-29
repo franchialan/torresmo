@@ -40,9 +40,9 @@ Example output:
 ```
 🐷 Torresmo Dashboard — cluster: dev          (refreshed: 14:32:05)
 
-Nodes (1)
-  NAME   ROLE   STATUS   ADDRESS
-  local  local  Running
+Clusters (1)
+  NAME  PROFILE   STATUS   POD CIDR
+* dev   standard  Running  10.244.0.0/16
 
 Pods (4)
   NAMESPACE  NAME          IMAGE                    STATUS   NODE
@@ -106,14 +106,14 @@ Open a cluster-scoped view with `torresmo dashboard --cluster <name>`, or create
 
 The top of the dashboard shows stat cards with key metrics at a glance:
 
-- **Nodes** — Always 1 (`local`): pods run directly on the container runtime
+- **Clusters** — Total clusters known to Torresmo; the subtitle names the one the dashboard is viewing, or "none selected" in workflow-only mode
 - **Pods** — Total running pods across all namespaces
 - **Services** — Total services
 - **Addons** — Installed addons
 
-### Nodes Table
+### Clusters Table
 
-Shows the cluster's single virtual node, `local`, with the cluster's status. Since v0.9 pods are containers on your Docker or Podman, not inside cluster nodes; the table is kept for continuity.
+Lists every cluster, with its profile, status and pod CIDR. The one the dashboard is viewing is highlighted and carries an `active` badge in the web panel; the TUI prefixes it with `*`. Switch with `torresmo dashboard --cluster <name>`, or open without a cluster to see them all in [workflow-only mode](#workflow-only-mode).
 
 ### Pods Table
 
@@ -261,13 +261,21 @@ GET /api/cluster
 
 Returns cluster metadata (name, status, creation time, profile).
 
-### Nodes
+### Clusters
+
+```
+GET /api/clusters
+```
+
+Returns every cluster known to Torresmo; each has an `active` field, set to `true` for the one the dashboard is viewing. Works without a selected cluster. Also included in the `clusters` field of `/api/overview`.
+
+### Nodes (legacy)
 
 ```
 GET /api/nodes
 ```
 
-Returns the cluster's single virtual node, `local` (kept for compatibility).
+Returns the cluster's single virtual node, `local`, kept for scripts that call it. Replaced by `/api/clusters` in the web panel.
 
 ### Pods
 
